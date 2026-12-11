@@ -175,3 +175,16 @@ footer{border-top-color:rgba(255,255,255,.1)}
   .cardGrid>*{flex:0 0 min(74vw,262px);scroll-snap-align:start}
   .pcard{height:100%}
 }
+
+/* Market history (sold/cancelled listings from contract) */
+.historyPanel{margin-top:16px}
+.historyPanel h3{margin-top:0}
+.historyList{display:flex;flex-direction:column}
+.historyRow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 8px;border-top:1px solid rgba(255,255,255,.07);border-radius:8px}
+.historyRow:first-child{border-top:none}
+.historyRow.mine{background:rgba(232,184,75,.09);outline:1px solid rgba(232,184,75,.35)}
+.historyCard{flex:1 1 220px;min-width:0}
+.historyPrice{color:#E8B84B;white-space:nowrap}
+.historyParties{font-size:13px;white-space:nowrap}
+.historyNote{font-size:12.5px;margin:10px 0 0}
+@media(max-width:640px){.historyRow{gap:7px}.historyCard{flex-basis:calc(100% - 110px)}.historyParties{white-space:normal}}

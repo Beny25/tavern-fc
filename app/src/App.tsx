@@ -57,6 +57,7 @@ export default function App(){
   const [balance,setBalance]=useState<bigint|null>(null)
   const [cards,setCards]=useState<CardT[]>(()=>{try{return JSON.parse(localStorage.getItem('tavern-fc:cards')||'[]')}catch{return[]}})
   const [listings,setListings]=useState<ListingT[]>([])
+  const [history,setHistory]=useState<ListingT[]>([])
   const [listingCards,setListingCards]=useState<Record<number,CardT>>({})
   const [coins,setCoins]=useState(0)
   const [counts,setCounts]=useState<any>(null)
@@ -110,9 +111,12 @@ export default function App(){
       const c:any=await readClient.readContract({address:CONTRACT,functionName:'get_counts',args:[]}); setCounts(c)
       const total=Number(c.listings||0); const rows:any[]=[]
       for(let off=0;off<total;off+=50){const r:any=await readClient.readContract({address:CONTRACT,functionName:'get_listings',args:[BigInt(off),50n]});rows.push(...r)}
-      const open=rows.map(normListing).filter(l=>l.status==='OPEN').reverse(); setListings(open)
+      const all=rows.map(normListing)
+      const open=all.filter(l=>l.status==='OPEN').reverse(); setListings(open)
+      const hist=all.filter(l=>l.status!=='OPEN').reverse().slice(0,20); setHistory(hist)
       const lc:Record<number,CardT>={}
-      await Promise.all(open.slice(0,30).map(async l=>{try{lc[l.card_id]=normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(l.card_id)]}))}catch{}}))
+      const cardIds=[...new Set([...open.slice(0,30),...hist].map(l=>l.card_id))]
+      await Promise.all(cardIds.map(async id=>{try{lc[id]=normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(id)]}))}catch{}}))
       setListingCards(lc)
       if(addr){
         const mine:any=await readClient.readContract({address:CONTRACT,functionName:'get_cards_of',args:[addr,0n,50n]})
@@ -394,6 +398,22 @@ export default function App(){
             {mine?<button disabled={!!busy} onClick={()=>cancelListing(l)}>Cancel listing</button>
                  :<button className="primary" disabled={!!busy} onClick={()=>buyListing(l)}>Buy · {fmtGen(l.price)} GEN</button>}</div>
           </PlayerCard>:<div className="panel">Listing #{l.listing_id} · card #{l.card_id} · {fmtGen(l.price)} GEN</div>}</div>})}</div>}
+        <div className="panel historyPanel">
+          <h3>🧾 Recent sales &amp; listing history</h3>
+          {history.length===0?<p className="muted">No completed listings yet — sold and cancelled listings will show here.</p>
+          :<div className="historyList">{history.map(l=>{const c=listingCards[l.card_id]
+            const acct=account.toLowerCase()
+            const mine=!!account&&(l.seller.toLowerCase()===acct||l.buyer?.toLowerCase()===acct)
+            const tag=!account?'':l.status==='SOLD'&&l.seller.toLowerCase()===acct?'🎉 You sold this':l.status==='SOLD'&&l.buyer?.toLowerCase()===acct?'🛒 You bought this':l.seller.toLowerCase()===acct?'Your listing':''
+            return <div key={l.listing_id} className={`historyRow${mine?' mine':''}`}>
+              <span className={`badge ${l.status==='SOLD'?'settled':'refunded'}`}>{l.status==='SOLD'?'✅ SOLD':'↩️ CANCELLED'}</span>
+              <span className="historyCard">{c?<>{RARITY_EMOJI[c.rarity]} <b>{c.archetype}</b> <span className="muted">{c.rarity} · {c.position} · {c.club} · #{c.card_id}</span></>:<>Card #{l.card_id}</>}</span>
+              <strong className="historyPrice">{fmtGen(l.price)} GEN</strong>
+              <span className="muted historyParties">{short(l.seller)}{l.status==='SOLD'?<> → {short(l.buyer)}</>:''} · listing #{l.listing_id}</span>
+              {tag&&<span className="badge ready">{tag}</span>}
+            </div>})}</div>}
+          <p className="muted historyNote">Straight from contract listings — newest first. Seller payout is dispatched on buy and lands after finalization.</p>
+        </div>
       </section>}
 
       {tab==='how'&&<section className="panel">
