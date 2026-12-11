@@ -42,3 +42,16 @@
 - Repo https://github.com/Beny25/tavern-fc main. Beny: Vercel import,
   root directory `app/`, no env vars; add app-delta-gray-10.vercel.app to
   Reown allowed domains for WalletConnect.
+
+## Club reveal fix (11 Dec 2026)
+- Beny pack #3 CLUB committed, reveal failed in UI. Root cause: fee
+  estimate for nondet reveal (5 AI jurus lines) could exceed the 20s
+  timeout, frontend fell back to generic fee preset (~4x underfunded vs
+  simulated reveal estimate) and never checked receipt execution; a
+  failed reveal could also drop the pending secret entry.
+- Fix commit a93304b: estimate timeout 90s + 3 retries, no generic
+  fallback for nondet writes, receipt execution checked, pending secret
+  kept until pack status REVEALED on-chain, on-chain committed-pack
+  recovery scan + manual secret paste. Verified: agent-wallet Club pack
+  #4 commit+reveal FINISHED_WITH_RETURN, live bundle matches build.
+- Beny pack #3 still COMMITTED, deadline 7d from commit — not forfeited.
