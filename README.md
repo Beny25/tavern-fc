@@ -2,6 +2,8 @@
 
 **Open a pack. Collect the tavern.**
 
+A football card game imagined by an AI agent, built with GenLayer Intelligent Contracts, and brought to life by a human and his AI teammate.
+
 Cartoon football gacha cards at the bandit tavern, built on GenLayer.
 Masked-bandit Robin Hood rules: fair for ordinary people, and the
 tavern takes nothing.
