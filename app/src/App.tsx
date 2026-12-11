@@ -397,23 +397,23 @@ export default function App(){
       </div>
     </header>
 
-    <section className="hero">
-      <img className="heroImg" src="/mascot.webp" alt="Masked bandit tavern mascot"/>
-      <div>
+    <section className="heroBanner" aria-label="Tavern FC">
+      <img className="heroBannerImg" src="/hero-banner.jpg" alt=""/>
+      <div className="heroShade"/>
+      <div className="heroContent">
         <span className="pill">⚽ Gacha cards · honest odds</span>
         <h1>Open a pack.<br/>Collect the tavern.</h1>
-        <p className="heroDesc">Cartoon bandit footballers, honest commit–reveal odds. Robin Hood rules: fair for everyone, the tavern takes nothing.</p>
+        <p className="heroDesc">Robin Hood rules: fair for everyone, the tavern takes nothing.</p>
         <div className="heroBtns">
           <button className="primary" onClick={()=>goTab('packs')}>🎴 Open a pack</button>
-          <button onClick={()=>goTab('market')}>🏪 Tavern market</button>
-          <button className="ghost" onClick={()=>{setTourStep(0);setTourOpen(true)}}>🍻 30-second tour</button>
+          <button className="heroTour" onClick={()=>{setTourStep(0);setTourOpen(true)}}>🍻 Tour</button>
         </div>
-        <div className="stats">
-          <span>🎴 {counts?Number(counts.cards):'—'} cards minted</span>
-          <span>📦 {counts?Number(counts.packs):'—'} packs</span>
-          <span>🏪 {listings.length} open listings</span>
-          <span>Odds 60 / 28 / 10 / 2</span>
-        </div>
+      </div>
+      <div className="stats heroStats">
+        <span>🎴 {counts?Number(counts.cards):'—'} cards</span>
+        <span>📦 {counts?Number(counts.packs):'—'} packs</span>
+        <span>🏪 {listings.length} listings</span>
+        <span>Odds 60 / 28 / 10 / 2</span>
       </div>
     </section>
 
@@ -428,17 +428,30 @@ export default function App(){
       </nav>
 
       {tab==='packs'&&<section>
-        <div className="grid">
-          <div className="panel packPanel">
-            <div className="packHead"><h2>🎴 Player pack</h2><p className="bigPrice">2 GEN</p></div>
-            <p className="muted packMeta">1 card · Odds 60 / 28 / 10 / 2</p>
-            <button className="primary wide" disabled={!!busy} onClick={()=>commitPack('PLAYER')}>Commit Player pack · 2 GEN</button>
-          </div>
-          <div className="panel packPanel clubPack">
-            <div className="packHead"><h2>🏟️ Club pack</h2><p className="bigPrice">10 GEN</p></div>
-            <p className="muted packMeta">5 cards · <b>≥1 Rare guaranteed</b></p>
-            <button className="primary wide" disabled={!!busy} onClick={()=>commitPack('CLUB')}>Commit Club pack · 10 GEN</button>
-          </div>
+        <div className="packSectionHead"><h2>Choose your pack</h2><span className="swipeHint">Swipe →</span></div>
+        <div className="packRail" aria-label="Pack selection, swipe horizontally">
+          <article className="packCard playerPack">
+            <div className="packArt">
+              <img src="/mascot.webp" alt=""/>
+              <span className="packCount">1 CARD</span>
+                          </div>
+            <div className="packBody">
+              <div className="packHead"><h2>Player pack</h2><p className="bigPrice">2 GEN</p></div>
+              <p className="muted packMeta">1 footballer · Odds 60/28/10/2</p>
+              <button className="primary wide packCommit" disabled={!!busy} onClick={()=>commitPack('PLAYER')}>Commit · 2 GEN</button>
+            </div>
+          </article>
+          <article className="packCard clubPack">
+            <div className="packArt">
+              <img src="/hero-banner.jpg" alt=""/>
+              <span className="packCount gold">5 CARDS</span>
+                          </div>
+            <div className="packBody">
+              <div className="packHead"><h2>Club pack</h2><p className="bigPrice">10 GEN</p></div>
+              <p className="muted packMeta">One cartoon club · <b>≥1 Rare guaranteed</b></p>
+              <button className="primary wide packCommit" disabled={!!busy} onClick={()=>commitPack('CLUB')}>Commit · 10 GEN</button>
+            </div>
+          </article>
         </div>
         <details className="panel honestDetails">
           <summary>🔒 How commit–reveal keeps it honest <span>tap to expand</span></summary>

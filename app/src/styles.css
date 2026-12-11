@@ -251,3 +251,68 @@ footer{border-top-color:rgba(255,255,255,.1)}
  .mysteryCard,.burst,.revealRays{display:none}
  .revealReal{opacity:1}
 }
+
+/* Compact OG banner + swipeable pack cards (Beny screenshot 12 Dec) */
+.topbar{gap:8px}.brand{flex:0 1 auto;overflow:hidden}.brand strong{white-space:nowrap}
+.topActions{margin-left:auto;min-width:0}.walletBtn{max-width:44vw;overflow:hidden;text-overflow:ellipsis}
+.heroBanner{position:relative;overflow:hidden;border:1px solid rgba(232,184,75,.28);border-radius:18px;background:#101216;box-shadow:0 14px 36px rgba(0,0,0,.38)}
+.heroBannerImg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:76% 42%}
+.heroShade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(9,11,14,.94) 0%,rgba(9,11,14,.82) 46%,rgba(9,11,14,.18) 78%,rgba(9,11,14,.05)),linear-gradient(0deg,rgba(9,11,14,.72),transparent 48%)}
+.heroContent{position:relative;z-index:1;padding:16px 16px 12px;max-width:620px;min-height:176px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
+.heroContent .pill{background:rgba(10,12,15,.55);backdrop-filter:blur(4px)}
+.heroContent h1{font-size:clamp(30px,6vw,44px);line-height:1.02;margin:8px 0 5px;text-shadow:0 3px 18px rgba(0,0,0,.65)}
+.heroContent .heroDesc{font-size:14px;line-height:1.4;color:#E7DCC0;max-width:430px;text-shadow:0 2px 10px rgba(0,0,0,.8)}
+.heroContent .heroBtns{margin:11px 0 0;flex-wrap:nowrap}
+.heroContent .heroBtns .primary{flex:none;padding:11px 18px;font-size:16px}
+.heroTour{background:rgba(18,20,24,.72);backdrop-filter:blur(4px);color:#F3E9D2}
+.heroStats{position:relative;z-index:1;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:8px 10px;background:rgba(13,15,18,.88);border-top:1px solid rgba(255,255,255,.08);scrollbar-width:none}
+.heroStats::-webkit-scrollbar{display:none}
+.heroStats span{flex:none;background:#20242B;border-color:rgba(255,255,255,.08);padding:4px 8px;font-size:12px}
+.packSectionHead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:2px 2px 8px}
+.packSectionHead h2{margin:0;font-size:22px}.swipeHint{color:#9A8B68;font-size:12px;font-weight:700;white-space:nowrap}
+.packRail{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-left:2px;padding:2px 2px 12px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.packRail::-webkit-scrollbar{display:none}
+.packCard{flex:0 0 min(82vw,360px);scroll-snap-align:start;overflow:hidden;background:#1E2126;border:1px solid rgba(255,255,255,.11);border-radius:18px;box-shadow:0 12px 30px rgba(0,0,0,.32)}
+.packCard.clubPack{border-color:rgba(232,184,75,.42)}
+.packArt{position:relative;height:148px;overflow:hidden;background:#14171d}
+.packArt img{width:100%;height:100%;object-fit:cover;object-position:center 28%;display:block}
+.clubPack .packArt img{object-position:76% 40%}
+.packArt:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(13,15,18,.78),transparent 58%),linear-gradient(90deg,rgba(13,15,18,.25),transparent 55%)}
+.packCount{position:absolute;z-index:1;left:12px;bottom:12px;background:rgba(10,12,15,.78);border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:5px 9px;font-size:12px;font-weight:900;letter-spacing:.06em}
+.packCount.gold{color:#221A05;background:#F2C95C;border-color:#F2C95C}
+.packFan{position:absolute;z-index:1;right:12px;bottom:8px;font-size:34px;filter:drop-shadow(0 8px 14px rgba(0,0,0,.55));transform:rotate(7deg)}
+.clubFan{font-size:25px;letter-spacing:-12px}
+.packBody{padding:13px 14px 14px}
+.packBody .packHead h2{font-size:23px}
+.packBody .bigPrice{font-size:27px}
+.packBody .packMeta{margin:4px 0 11px;min-height:22px}
+.packCommit{margin-top:0;padding:14px;font-size:16px}
+@media(min-width:760px){
+  .walletBtn{max-width:none}
+  .heroContent{min-height:218px;padding:22px 26px 16px}
+  .heroBannerImg{object-position:center 42%}
+  .heroShade{background:linear-gradient(90deg,rgba(9,11,14,.92) 0%,rgba(9,11,14,.68) 42%,rgba(9,11,14,.08) 72%)}
+  .heroStats{padding:9px 14px}
+  .swipeHint{display:none}
+  .packRail{display:grid;grid-template-columns:1fr 1fr;overflow:visible;padding:2px 0 12px}
+  .packCard{flex:none;min-width:0}
+  .packArt{height:176px}
+}
+@media(max-width:420px){
+  .brand img{width:34px;height:34px}.brand strong{font-size:16px}
+  .iconBtn{width:38px;height:38px}.walletBtn{font-size:12px;padding:8px 8px;max-width:39vw}
+  .heroContent{min-height:168px;padding:14px 14px 11px}
+  .heroContent h1{font-size:30px}
+  .heroContent .heroDesc{max-width:255px}
+  .packArt{height:138px}
+}
+@media(prefers-reduced-motion:reduce){.packRail{scroll-behavior:auto}}
+.clubPack .packArt img{width:190%;max-width:none;margin-left:-76%;object-position:center 42%}
+@media(min-width:760px){
+  .heroBannerImg{left:auto;right:0;width:74%;object-position:82% 42%}
+  .heroShade{background:linear-gradient(90deg,#0B0D10 0%,#0B0D10 30%,rgba(11,13,16,.72) 52%,rgba(11,13,16,.05) 78%)}
+}
+.clubPack .packArt img{width:100%;margin-left:0;object-position:center 38%}
+@media(min-width:760px){.heroBannerImg{width:62%;object-position:center 40%}}
+@media(max-width:759px){.heroBannerImg{object-position:62% 36%}.heroShade{background:linear-gradient(90deg,rgba(9,11,14,.93) 0%,rgba(9,11,14,.76) 44%,rgba(9,11,14,.16) 80%),linear-gradient(0deg,rgba(9,11,14,.6),transparent 50%)}}
+@media(max-width:759px){.heroBannerImg{left:auto;right:-52%;width:152%;object-position:center 34%}}
