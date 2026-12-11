@@ -5,6 +5,7 @@ import { studionet } from 'genlayer-js/chains'
 const CONTRACT = '0x7d8EBCe7f1E7f462e118a52aB1404deF0B957f59' as const
 const EXPLORER = 'https://explorer-studio.genlayer.com'
 const CHAIN_HEX = '0xf22f' // 61999
+const STUDIO_FAUCET = 'https://studio.genlayer.com' // StudioNet faucet is built-in: 💧 button in the Studio account selector (docs.genlayer.com/developers/networks)
 const RPC = 'https://studio.genlayer.com/api'
 const WC_PROJECT_ID = '5194488ab401df6dd9c95f1e360d29b4' // public, same as Tavern Judge; add app-delta-gray-10.vercel.app in Reown allowed domains
 const GEN = 10n ** 18n
@@ -70,6 +71,8 @@ export default function App(){
   const [loadError,setLoadError]=useState('')
   const [notice,setNotice]=useState<{kind:'ok'|'err';text:string;hash?:string}|null>(null)
   const [musicOn,setMusicOn]=useState(false)
+  const [faucetOpen,setFaucetOpen]=useState(false)
+  const faucetRef=useRef<HTMLDivElement>(null)
   const [tourOpen,setTourOpen]=useState(()=>{try{return !localStorage.getItem('tavern-fc:tour-hide') && !new URLSearchParams(location.search).has('notour')}catch{return false}})
   const [tourStep,setTourStep]=useState(0)
   const [dontShow,setDontShow]=useState(false)
@@ -80,6 +83,15 @@ export default function App(){
   const closeTour=()=>{setTourOpen(false);try{dontShow?localStorage.setItem('tavern-fc:tour-hide','1'):localStorage.removeItem('tavern-fc:tour-hide')}catch{}}
   const showNotice=(kind:'ok'|'err',text:string,hash?:string)=>{setNotice({kind,text,hash});window.clearTimeout(noticeTimer.current);noticeTimer.current=window.setTimeout(()=>setNotice(null),15000)}
   const savePending=(p:Pending[])=>{setPending(p);try{localStorage.setItem('tavern-fc:pending',JSON.stringify(p))}catch{}}
+  // Faucet dropdown (top-bar 💧): close on outside tap/click or Escape.
+  useEffect(()=>{
+    if(!faucetOpen)return
+    const onPointerDown=(e:PointerEvent)=>{if(!faucetRef.current?.contains(e.target as Node))setFaucetOpen(false)}
+    const onKeyDown=(e:KeyboardEvent)=>{if(e.key==='Escape')setFaucetOpen(false)}
+    document.addEventListener('pointerdown',onPointerDown)
+    document.addEventListener('keydown',onKeyDown)
+    return()=>{document.removeEventListener('pointerdown',onPointerDown);document.removeEventListener('keydown',onKeyDown)}
+  },[faucetOpen])
 
   const toggleMusic=()=>{
     if(musicRef.current){window.clearInterval(musicRef.current.timer);musicRef.current.gain.gain.linearRampToValueAtTime(0,musicRef.current.ctx.currentTime+0.4);const ctx=musicRef.current.ctx;setTimeout(()=>ctx.close().catch(()=>{}),500);musicRef.current=null;setMusicOn(false);return}
@@ -223,7 +235,7 @@ export default function App(){
   const visibleCards=cards.filter(c=>filter==='ALL'||c.rarity===filter)
   const tour=[
     {t:'⚽ Welcome to Tavern FC',b:'Cartoon football gacha cards at the bandit tavern. Collect players, build your five, trade in the market. StudioNet testnet — test GEN has no real monetary value.'},
-    {t:'1 · Connect + faucet',b:'Connect your wallet (mobile browser works via WalletConnect), then tap 💧 Get 10 test GEN.'},
+    {t:'1 · Connect + faucet',b:'Connect your wallet (mobile browser works via WalletConnect), then tap the 💧 in the top bar and choose Get 10 test GEN.'},
     {t:'2 · Open a pack',b:'Player pack 2 GEN = 1 card. Club pack 10 GEN = 5 cards, guaranteed at least 1 Rare. Odds: Common 60% · Rare 28% · Epic 10% · Legendary 2%.'},
     {t:'3 · Commit → reveal',b:'Your browser locks a secret hash first, then you reveal. Rarity is deterministic from the seed — anyone can recompute it. AI only writes the funny jurus, it cannot upgrade rarity. Reveal within 7 days or the pack forfeits (anti re-roll).'},
     {t:'4 · Album, team, market',b:'Duplicates convert to tavern coins (100 = free Player pack). Pick 5 for an AI formation grade. List cards in the market — exact price, no fee, no admin.'},
@@ -232,16 +244,22 @@ export default function App(){
   return <div className="app">
     <header className="topbar">
       <div className="brand"><img src="/mascot.webp" alt="Tavern FC mascot"/><div><strong>Tavern FC</strong><span>GenLayer StudioNet · testnet</span></div></div>
-      <button className="walletBtn" onClick={connect}>{account?`${short(account)}${balance!==null?` · ${fmtGen(balance)} GEN`:''}`:'Connect wallet'}</button>
-    </header>
-
-    <section className="panel faucetBar">
-      <div><strong>🪙 Need test GEN for packs?</strong><div className="muted">Testnet GEN only — no real monetary value. {coins>0&&<>You have <b>{coins} tavern coins</b>.</>}</div></div>
-      <div className="rowWrap">
-        <button className="primary" disabled={claiming} onClick={claimFaucet}>{claiming?'Claiming…':'💧 Get 10 test GEN'}</button>
-        <button onClick={toggleMusic}>{musicOn?'🔇 Stop music':'🎵 Tavern music'}</button>
+      <div className="topActions">
+        <div className="faucetMenu" ref={faucetRef}>
+          <button className="iconBtn" aria-haspopup="menu" aria-expanded={faucetOpen} aria-label="Test GEN faucet" title={account&&balance!==null&&balance<10n**18n?'Balance is low — get free test GEN':'Get test GEN'} onClick={()=>setFaucetOpen(o=>!o)}>💧{account&&balance!==null&&balance<10n**18n&&<span className="faucetDot" aria-hidden="true"/>}</button>
+          {faucetOpen&&<div className="faucetDropdown" role="menu" aria-label="Test GEN faucet">
+            <div className="faucetInfo">
+              <strong>{account?`🪙 ${balance===null?'…':fmtGen(balance)} GEN`:'🪙 Need test GEN for packs?'}</strong>
+              <span>Testnet GEN only — no real monetary value.{coins>0?` You have ${coins} tavern coins.`:''}{account&&balance!==null&&balance<10n**18n?' Balance is low — claim free test GEN 👇':''}</span>
+            </div>
+            <button className="primary faucetItem" role="menuitem" disabled={claiming} onClick={()=>{setFaucetOpen(false);claimFaucet()}}>{claiming?'Claiming…':'💧 Get 10 test GEN'}</button>
+            <a className="faucetItem faucetLink" role="menuitem" href={STUDIO_FAUCET} target="_blank" rel="noreferrer" onClick={()=>setFaucetOpen(false)}>Studio faucet ↗</a>
+          </div>}
+        </div>
+        <button className={`iconBtn${musicOn?' on':''}`} aria-pressed={musicOn} aria-label={musicOn?'Turn tavern music off':'Play tavern music'} title={musicOn?'Stop tavern music':'Tavern music'} onClick={toggleMusic}>{musicOn?'🔇':'🎵'}</button>
+        <button className="walletBtn" onClick={connect}>{account?`${short(account)}${balance!==null?` · ${fmtGen(balance)} GEN`:''}`:'Connect wallet'}</button>
       </div>
-    </section>
+    </header>
 
     <section className="hero">
       <img className="heroImg" src="/mascot.webp" alt="Masked bandit tavern mascot"/>
@@ -346,7 +364,7 @@ export default function App(){
       {tab==='how'&&<section className="panel">
         <h2>🍻 How Tavern FC works</h2>
         <ol className="howList">
-          <li><b>Connect + faucet.</b> Mobile browser via WalletConnect or desktop extension; tap 💧 for 10 test GEN.</li>
+          <li><b>Connect + faucet.</b> Mobile browser via WalletConnect or desktop extension; tap the 💧 in the top bar for 10 test GEN (or the official Studio faucet).</li>
           <li><b>Commit a pack.</b> Player 2 GEN/1 card, Club 10 GEN/5 cards with ≥1 Rare guaranteed. Odds 60/28/10/2, exact price only.</li>
           <li><b>Reveal within 7 days</b> from the same browser. Rarity is deterministic from the on-chain seed; AI writes jurus only. Unrevealed = forfeited, no refund (anti re-roll).</li>
           <li><b>Collect & convert.</b> Duplicates become tavern coins (10/30/100/300); 100 coins = free Player pack.</li>

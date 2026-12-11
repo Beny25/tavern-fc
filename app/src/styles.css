@@ -50,9 +50,17 @@ footer a{font-weight:700;text-decoration:none}
 .bottomNav button{border:none;background:transparent;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:18px}.bottomNav span{font-size:12px}
 .bottomNav button.active{background:rgba(232,184,75,.16);color:#E8B84B}
 @media(min-width:760px){.bottomNav{display:none}.app{padding-bottom:40px}}
-.faucetBar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:#141A24;border:1px solid rgba(232,184,75,.3);border-radius:16px;padding:12px 14px;margin-top:6px}
-.faucetInfo{display:flex;flex-direction:column;gap:2px;min-width:0}.faucetInfo strong{color:#E8B84B}.faucetInfo span{font-size:12px;color:#9A8B68}
-.faucetBtns{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.faucetLink{font-weight:700;text-decoration:none;white-space:nowrap}
+/* Top-bar actions: 💧 faucet dropdown + compact music toggle + wallet */
+.topActions{display:flex;gap:8px;align-items:center;flex-shrink:0}
+.iconBtn{position:relative;width:44px;height:44px;padding:0;font-size:19px;line-height:1;display:inline-flex;align-items:center;justify-content:center;border-radius:12px}
+.iconBtn.on{border-color:#E8B84B;background:rgba(232,184,75,.16)}
+.faucetMenu{position:relative}
+.faucetDot{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:#F2C95C;box-shadow:0 0 0 2px #0B0E13}
+.faucetDropdown{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:min(280px,calc(100vw - 28px));display:flex;flex-direction:column;gap:10px;background:#141A24;border:1px solid rgba(232,184,75,.4);border-radius:16px;padding:14px;box-shadow:0 18px 44px rgba(0,0,0,.6)}
+.faucetInfo{display:flex;flex-direction:column;gap:2px;min-width:0}.faucetInfo strong{color:#E8B84B}.faucetInfo span{font-size:12px;color:#9A8B68;line-height:1.45}
+.faucetItem{width:100%;min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center}
+.faucetLink{font-weight:700;text-decoration:none;white-space:nowrap;border:1px solid rgba(232,184,75,.35);border-radius:12px;background:#171C26;color:#E8B84B;padding:10px 14px}
+@media(max-width:560px){.topbar{gap:8px}.brand{gap:7px}.brand img{width:36px;height:36px;border-radius:10px}.brand strong{font-size:17px}.brand span{display:none}.topActions{gap:6px}.iconBtn{width:40px;height:40px;font-size:17px}.walletBtn{padding:9px 10px;font-size:13px}}
 
 .badge.public{background:#14303A;color:#8FE3D8}
 .badge.casual{background:#2A2110;color:#F2C95C}
