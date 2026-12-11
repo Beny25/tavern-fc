@@ -6,7 +6,7 @@ Cartoon football gacha cards at the bandit tavern, built on GenLayer.
 Masked-bandit Robin Hood rules: fair for ordinary people, and the
 tavern takes nothing.
 
-Try it: https://tavern-fc.vercel.app
+Try it: https://app-delta-gray-10.vercel.app
 
 ![Tavern FC screenshot](docs/screenshot.png)
 

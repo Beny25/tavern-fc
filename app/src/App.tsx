@@ -6,7 +6,7 @@ const CONTRACT = '0x7d8EBCe7f1E7f462e118a52aB1404deF0B957f59' as const
 const EXPLORER = 'https://explorer-studio.genlayer.com'
 const CHAIN_HEX = '0xf22f' // 61999
 const RPC = 'https://studio.genlayer.com/api'
-const WC_PROJECT_ID = '5194488ab401df6dd9c95f1e360d29b4' // public, same as Tavern Judge; add tavern-fc.vercel.app in Reown allowed domains
+const WC_PROJECT_ID = '5194488ab401df6dd9c95f1e360d29b4' // public, same as Tavern Judge; add app-delta-gray-10.vercel.app in Reown allowed domains
 const GEN = 10n ** 18n
 
 type CardT = { card_id:number; owner:string; pack_id:number; rarity:string; position:string; archetype:string; club:string; speed:number; power:number; luck:number; jurus:string; status:string; listing_id:number }
@@ -113,7 +113,7 @@ export default function App(){
   const initWC=async():Promise<any>=>{
     if(wcRef.current)return wcRef.current
     const {EthereumProvider}=await import('@walletconnect/ethereum-provider')
-    const wc:any=await EthereumProvider.init({projectId:WC_PROJECT_ID,chains:[61999],optionalChains:[61999],rpcMap:{61999:RPC},showQrModal:true,qrModalOptions:{themeMode:'dark'},optionalMethods:['wallet_addEthereumChain','wallet_switchEthereumChain','eth_sendTransaction','personal_sign'],metadata:{name:'Tavern FC',description:'Gacha cards at the tavern — GenLayer StudioNet testnet. Test GEN only, no real monetary value.',url:'https://tavern-fc.vercel.app',icons:['https://tavern-fc.vercel.app/og-image.jpg']}})
+    const wc:any=await EthereumProvider.init({projectId:WC_PROJECT_ID,chains:[61999],optionalChains:[61999],rpcMap:{61999:RPC},showQrModal:true,qrModalOptions:{themeMode:'dark'},optionalMethods:['wallet_addEthereumChain','wallet_switchEthereumChain','eth_sendTransaction','personal_sign'],metadata:{name:'Tavern FC',description:'Gacha cards at the tavern — GenLayer StudioNet testnet. Test GEN only, no real monetary value.',url:'https://app-delta-gray-10.vercel.app',icons:['https://app-delta-gray-10.vercel.app/og-image.jpg']}})
     wc.on?.('accountsChanged',(a:string[])=>setAccount(a?.[0]||''))
     wc.on?.('disconnect',()=>{if(providerRef.current===wc){providerRef.current=null;setAccount('')}})
     wcRef.current=wc; return wc

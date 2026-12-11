@@ -36,9 +36,9 @@
   Team (pick 5, AI grade), Market (list/buy/cancel exact, no fee),
   How. WalletConnect mobile + injected, faucet +10 test GEN,
   tutorial tour + Don't-show-again, midi music, OG absolute
-  tavern-fc.vercel.app, footer GitHub+X, bottom nav 5 scrolls.
+  app-delta-gray-10.vercel.app, footer GitHub+X, bottom nav 5 scrolls.
 - Build clean (chunk-size warning only), screenshot docs/screenshot.png
   (VM headless RPC unreachable, honest stale note shown).
 - Repo https://github.com/Beny25/tavern-fc main. Beny: Vercel import,
-  root directory `app/`, no env vars; add tavern-fc.vercel.app to
+  root directory `app/`, no env vars; add app-delta-gray-10.vercel.app to
   Reown allowed domains for WalletConnect.
