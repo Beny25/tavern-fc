@@ -113,6 +113,7 @@ footer a{font-weight:700;text-decoration:none}
 .cardActions{display:flex;flex-direction:column;gap:8px;margin-top:6px}.cardActions input{width:76px;background:#0E1420;color:#F3E9D2;border:1px solid rgba(232,184,75,.4);border-radius:10px;padding:9px}
 .flipIn{animation:flipIn .7s ease both}@keyframes flipIn{from{transform:rotateY(90deg) scale(.85);opacity:0}to{transform:none;opacity:1}}
 .gradeBox{margin-top:12px;background:#16241A;border:1px solid rgba(110,220,140,.4);border-radius:14px;padding:12px}
+.gradeLetter{font-size:56px;font-weight:900;line-height:1;color:#F5C542;text-align:center;margin:4px 0 8px}
 @media(max-width:560px){.heroImg{width:88px;height:88px}.cardGrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
 .bottomNav{grid-template-columns:repeat(5,1fr)}
 .bottomNav button{font-size:12px;padding:8px 2px;min-height:52px}

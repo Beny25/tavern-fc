@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createClient } from 'genlayer-js'
+import { createClient, abi } from 'genlayer-js'
 import { studionet } from 'genlayer-js/chains'
 
 const CONTRACT = '0x7d8EBCe7f1E7f462e118a52aB1404deF0B957f59' as const
@@ -24,6 +24,29 @@ const randSecret=()=>{const a=new Uint8Array(24);crypto.getRandomValues(a);retur
 const RARITY_EMOJI:Record<string,string>={COMMON:'⚪',RARE:'🔵',EPIC:'🟣',LEGENDARY:'🟡'}
 const POS_EMOJI:Record<string,string>={GK:'🧤',DF:'🛡️',MF:'🎩',FW:'⚡',CAPTAIN:'🏴‍☠️'}
 const COIN_VALUES:Record<string,number>={COMMON:10,RARE:30,EPIC:100,LEGENDARY:300}
+// rate_formation returns {grade,note} but does NOT store it in contract
+// state (only last_formation_at for the cooldown) — the grade lives in the
+// tx receipt's leader result, so decode it from there. Handles both shapes:
+// getTransaction (result.payload.raw byte array) and the address tx list
+// (result = base64 with a 1-byte status prefix).
+const decodeGrade=(tx:any):{grade:string;note:string}|null=>{
+  const entries=tx?.consensus_data?.leader_receipt
+  if(!Array.isArray(entries))return null
+  for(const e of entries){
+    if(e?.execution_result&&e.execution_result!=='SUCCESS')continue
+    const r=e?.result; let bytes:Uint8Array|null=null
+    try{
+      if(Array.isArray(r?.payload?.raw))bytes=new Uint8Array(r.payload.raw)
+      else{const b64=typeof r==='string'?r:r?.raw;if(typeof b64==='string'&&b64){const bin=atob(b64);const all=Uint8Array.from(bin,ch=>ch.charCodeAt(0));bytes=all[0]===0?all.slice(1):all}}
+      if(!bytes||!bytes.length)continue
+      const d:any=(abi as any).calldata.decode(bytes)
+      const grade=d instanceof Map?d.get('grade'):d?.grade
+      const note=d instanceof Map?d.get('note'):d?.note
+      if(['S','A','B','C'].includes(grade))return{grade,note:String(note||'')}
+    }catch{}
+  }
+  return null
+}
 
 function CardArt({c}:{c:CardT}){
   // Cartoon CSS/SVG character per position — no per-card AI images.
@@ -255,10 +278,31 @@ export default function App(){
   }
   const buyListing=async(l:ListingT)=>{if(await write(`Buy listing #${l.listing_id}`,'buy_card',[BigInt(l.listing_id)],BigInt(l.price))){showNotice('ok','Bought! Seller payout dispatched — lands after finalization.');load()}}
   const cancelListing=async(l:ListingT)=>{if(await write(`Cancel listing #${l.listing_id}`,'cancel_listing',[BigInt(l.listing_id)]))load()}
+  // Restore the wallet's latest formation grade from its tx history, so a
+  // rating survives refresh / shows up even if it was rated before this fix.
+  const fetchLatestGrade=useCallback(async(addr:string)=>{
+    if(!addr)return
+    try{const cached=JSON.parse(localStorage.getItem(`tavern-fc:grade:${addr.toLowerCase()}`)||'null');if(cached?.grade)setGrade(cached)}catch{}
+    try{
+      const txs:any=await readClient.request({method:'sim_getTransactionsForAddress',params:[addr]})
+      const arr=(Array.isArray(txs)?txs:[]).filter((t:any)=>String(t.to_address||'').toLowerCase()===CONTRACT.toLowerCase()&&String(t.from_address||'').toLowerCase()===addr.toLowerCase())
+      for(const t of arr){const g=decodeGrade(t);if(g){const full={...g,hash:t.hash};setGrade(full);try{localStorage.setItem(`tavern-fc:grade:${addr.toLowerCase()}`,JSON.stringify(full))}catch{}return}}
+    }catch{}
+  },[])
+  useEffect(()=>{if(account)fetchLatestGrade(account)},[account,fetchLatestGrade])
   const rateTeam=async()=>{
     if(team.length!==5){showNotice('err','Pick exactly 5 cards for your formation.');return}
     const hash=await write('Rate formation','rate_formation',[team.map(BigInt)])
-    if(hash)setGrade({note:'Formation rated on-chain — grade is in the transaction result on the explorer. Cooldown 5 minutes between ratings.',hash})
+    if(!hash)return
+    // Grade is in the receipt, not contract state — decode and show it.
+    for(let i=0;i<6;i++){
+      try{const tx:any=await readClient.getTransaction({hash});const g=decodeGrade(tx)
+        if(g){const full={...g,hash};setGrade(full);try{localStorage.setItem(`tavern-fc:grade:${account.toLowerCase()}`,JSON.stringify(full))}catch{}
+          showNotice('ok',`🎓 Coach grade: ${g.grade} — ${g.note}`,hash);return}
+      }catch{}
+      await new Promise(r=>setTimeout(r,3000))
+    }
+    setGrade({note:'Formation rated on-chain, but the grade could not be read from the receipt yet — tap View rating tx, or reconnect the wallet to restore it. Cooldown 5 minutes between ratings.',hash})
   }
   const dupKeys=useMemo(()=>{const m=new Map<string,number>();cards.forEach(c=>{const k=c.archetype+'|'+c.rarity;m.set(k,(m.get(k)||0)+1)});return m},[cards])
   const isDup=(c:CardT)=>(dupKeys.get(c.archetype+'|'+c.rarity)||0)>1
@@ -381,7 +425,7 @@ export default function App(){
         <div className="panel"><h2>⚽ Your tavern five</h2>
           <p className="muted">Tap 5 of your cards, then let the tavern coach AI grade chemistry S/A/B/C. No stakes, 5-minute cooldown. Selected: <b>{team.length}/5</b></p>
           <button className="primary" disabled={!!busy||team.length!==5} onClick={rateTeam}>🎓 Rate formation</button>
-          {grade&&<div className="gradeBox"><p>{grade.note}</p>{grade.hash&&<a href={`${EXPLORER}/tx/${grade.hash}`} target="_blank" rel="noreferrer">View rating tx ↗</a>}</div>}
+          {grade&&<div className="gradeBox">{grade.grade&&<div className="gradeLetter">{grade.grade}</div>}<p>{grade.note}</p>{grade.hash&&<a href={`${EXPLORER}/tx/${grade.hash}`} target="_blank" rel="noreferrer">View rating tx ↗</a>}</div>}
         </div>
         {cards.length===0?<div className="empty" style={{marginTop:12}}>No cards yet — open a Club pack for an instant five! 🏟️</div>
         :<div className="cardGrid" style={{marginTop:12}}>{cards.map(c=><PlayerCard key={c.card_id} c={c} selected={team.includes(c.card_id)}
