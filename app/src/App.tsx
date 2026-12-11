@@ -61,6 +61,8 @@ export default function App(){
   const [coins,setCoins]=useState(0)
   const [counts,setCounts]=useState<any>(null)
   const [pending,setPending]=useState<Pending[]>(()=>{try{return JSON.parse(localStorage.getItem('tavern-fc:pending')||'[]')}catch{return[]}})
+  const [onchainPending,setOnchainPending]=useState<any[]>([])
+  const [manualSecret,setManualSecret]=useState<Record<number,string>>({})
   const [revealed,setRevealed]=useState<CardT[]>([])
   const [filter,setFilter]=useState('ALL')
   const [team,setTeam]=useState<number[]>([])
@@ -116,6 +118,11 @@ export default function App(){
         const mine:any=await readClient.readContract({address:CONTRACT,functionName:'get_cards_of',args:[addr,0n,50n]})
         const norm=mine.map(normCard); setCards(norm); try{localStorage.setItem('tavern-fc:cards',JSON.stringify(norm))}catch{}
         const cn:any=await readClient.readContract({address:CONTRACT,functionName:'get_coins',args:[addr]}); setCoins(Number(cn))
+        // Recovery scan: committed packs owned by this wallet, even if the
+        // browser secret entry was lost / another browser was used.
+        const totalPacks=Number(c.packs||0); const minePacks:any[]=[]
+        for(let id=Math.max(0,totalPacks-50);id<totalPacks;id++){try{const p:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(id)]});if(String(p.owner).toLowerCase()===addr.toLowerCase()&&p.status==='COMMITTED')minePacks.push(p)}catch{}}
+        setOnchainPending(minePacks)
       }
       setLoadError('')
     }catch(e:any){setLoadError('StudioNet RPC is slow right now — showing last known data. Refresh in a bit.')}
@@ -168,12 +175,23 @@ export default function App(){
     try{
       showNotice('ok',`${label}: switching wallet to StudioNet (61999)…`); await ensureChain(eth)
       const client:any=createClient({chain:studionet as any,account:acct as any,provider:eth})
-      showNotice('ok',`${label}: estimating fees…`)
-      const est=await Promise.race([client.estimateTransactionFeesForWrite({address:CONTRACT,functionName,args,value}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('fee-estimate-timeout')),20000))]).catch(async(e:any)=>{if(e?.message!=='fee-estimate-timeout')throw e;return client.estimateTransactionFees()})
+      showNotice('ok',`${label}: estimating fees (AI writes can take a minute)…`)
+      // Nondet writes (reveal_pack, rate_formation) MUST use the simulated
+      // estimate: the generic preset underfunds them (~4x for a Club reveal)
+      // and the tx then fails. Retry the estimate instead of falling back.
+      const nondet=functionName==='reveal_pack'||functionName==='rate_formation'
+      let est:any=null; let estErr:any=null
+      for(let attempt=0;attempt<3&&!est;attempt++){
+        try{est=await Promise.race([client.estimateTransactionFeesForWrite({address:CONTRACT,functionName,args,value}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('fee-estimate-timeout')),90000))])}
+        catch(e:any){estErr=e;if(attempt<2)showNotice('ok',`${label}: fee estimate retry ${attempt+2}/3…`)}
+      }
+      if(!est){if(nondet)throw new Error(`Fee estimate failed (${estErr?.shortMessage||estErr?.message||'timeout'}) — nothing was sent, your pack/secret are safe. Tap Reveal again.`);est=await client.estimateTransactionFees()}
       showNotice('ok',`${label}: check your wallet — signature popup should appear now 👛`)
       const hash=await client.writeContract({address:CONTRACT,functionName,args,value,fees:{distribution:est.distribution,feeValue:est.feeValue}})
       showNotice('ok',`${label} submitted — waiting for validators…`,hash)
-      await client.waitForTransactionReceipt({hash,waitUntil:'decided',retries:80,interval:3000})
+      const receipt:any=await client.waitForTransactionReceipt({hash,waitUntil:'decided',retries:80,interval:3000})
+      const exec=receipt?.txExecutionResultName||receipt?.executionResultName||''
+      if(exec&&exec!=='FINISHED_WITH_RETURN')throw new Error(`${label} execution failed on-chain (${exec}) — state unchanged, safe to retry.`)
       showNotice('ok',`${label} decided on-chain.`,hash); refreshBalance(acct); return hash
     }catch(e:any){showNotice('err',e?.shortMessage||e?.message||`${label} failed`);return null}
     finally{setBusy('')}
@@ -197,7 +215,7 @@ export default function App(){
     const hash=type==='COIN'
       ? await write('Redeem coin pack','redeem_coin_pack',[commitment])
       : await write(`Commit ${type} pack`,'commit_pack',[type,commitment],type==='CLUB'?10n*GEN:2n*GEN)
-    if(!hash){savePending(pending);return}
+    if(!hash){showNotice('err','Commit not confirmed — secret kept in pending packs below in case it landed on-chain. Refresh to check.');load(acct);return}
     const realId=await findPackId(commitment,guess).catch(()=>guess)
     savePending([{...entry,packId:realId},...pending])
     showNotice('ok',`Pack #${realId} committed 🔒 Secret saved in this browser — reveal from this same device. Unrevealed packs forfeit after 7 days, no refund (anti re-roll).`)
@@ -206,9 +224,10 @@ export default function App(){
   const revealPack=async(p:Pending)=>{
     if(p.packId===null){showNotice('err','Pack id unknown — refresh and check pending packs.');return}
     const hash=await write(`Reveal pack #${p.packId}`,'reveal_pack',[BigInt(p.packId),p.secret])
-    if(!hash)return
+    if(!hash)return // pending entry + secret kept for retry
     try{
       const pack:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(p.packId)]})
+      if(pack.status!=='REVEALED'){showNotice('err',`Pack #${p.packId} is still ${pack.status} on-chain — secret kept below, tap Reveal again.`);load();return}
       const ids=String(pack.card_ids||'').split(',').filter(Boolean).map(Number)
       const got:CardT[]=[]
       for(const id of ids)got.push(normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(id)]})))
@@ -216,6 +235,13 @@ export default function App(){
       showNotice('ok',`🎉 Pack opened: ${got.map(c=>`${c.rarity} ${c.archetype}`).join(', ')}. Seed proof is on-chain in pack #${p.packId}.`)
     }catch{showNotice('ok','Pack revealed — check your Album.')}
     load()
+  }
+  const revealManual=async(pack:any)=>{
+    const secret=(manualSecret[Number(pack.pack_id)]||'').trim()
+    if(!secret){showNotice('err','Paste the pack secret first (from Copy secret in the browser that committed it).');return}
+    const entry:Pending={packId:Number(pack.pack_id),type:pack.pack_type,secret,commitment:String(pack.commitment),account:account,at:Date.now()}
+    savePending([entry,...pending.filter(x=>x.commitment!==entry.commitment)])
+    await revealPack(entry)
   }
   const convertDup=async(c:CardT)=>{if(await write(`Convert duplicate #${c.card_id}`,'convert_duplicate',[BigInt(c.card_id)]))load()}
   const listCard=async(c:CardT)=>{
@@ -310,13 +336,20 @@ export default function App(){
           {coins>=100&&<button className="primary" disabled={!!busy} onClick={()=>commitPack('COIN')}>🪙 Redeem 100 coins → free Player pack</button>}
           {coins>0&&coins<100&&<p className="muted">🪙 {coins}/100 tavern coins toward a free Player pack (convert duplicates in Album).</p>}
         </div>
-        {pending.length>0&&<div className="panel" style={{marginTop:12}}><h3>📦 Committed packs awaiting reveal</h3>
+        {(pending.length>0||onchainPending.length>0)&&<div className="panel" style={{marginTop:12}}><h3>📦 Committed packs awaiting reveal</h3>
           {pending.map(p=><div key={p.commitment} className="rowBetween">
             <span>Pack #{p.packId??'?'} · {p.type} · {short(p.account)}</span>
             <span className="rowWrap">
               <button onClick={async()=>{try{await navigator.clipboard.writeText(p.secret);showNotice('ok','Secret copied — keep it safe, it reveals this pack.')}catch{showNotice('err','Copy failed')}}}>Copy secret</button>
               <button className="primary" disabled={!!busy} onClick={()=>revealPack(p)}>🎉 Reveal</button>
             </span></div>)}
+          {onchainPending.filter((p:any)=>!pending.some(x=>x.packId===Number(p.pack_id))).map((p:any)=><div key={p.pack_id} className="rowBetween">
+            <span>Pack #{Number(p.pack_id)} · {p.pack_type} · on-chain, secret not in this browser</span>
+            <span className="rowWrap">
+              <input placeholder="Paste pack secret" value={manualSecret[Number(p.pack_id)]||''} onChange={e=>setManualSecret({...manualSecret,[Number(p.pack_id)]:e.target.value})} aria-label="Pack secret"/>
+              <button className="primary" disabled={!!busy} onClick={()=>revealManual(p)}>🎉 Reveal</button>
+            </span></div>)}
+          <p className="muted">Reveal can take a minute while validators write the jurus lines. If it fails, nothing is lost — the pack stays committed and the secret stays here; just tap Reveal again.</p>
         </div>}
         {revealed.length>0&&<div style={{marginTop:14}}><h2>🎉 You got:</h2>
           <div className="cardGrid">{revealed.map((c,i)=><div key={c.card_id} className="flipIn" style={{animationDelay:`${i*0.18}s`}}><PlayerCard c={c}/></div>)}</div>
