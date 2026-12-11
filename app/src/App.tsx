@@ -74,6 +74,59 @@ function PlayerCard({c,children,selected,onClick}:{c:CardT;children?:any;selecte
   </div>
 }
 
+const RARITY_FX:Record<string,{color:string;dur:number;particles:number}> = {
+  COMMON:{color:'#F5F5F4',dur:1.7,particles:14},
+  RARE:{color:'#3B82F6',dur:2.0,particles:18},
+  EPIC:{color:'#A855F7',dur:2.4,particles:24},
+  LEGENDARY:{color:'#F2C95C',dur:3.2,particles:30},
+}
+// Premium reveal show. Pure presentation: cards/rarity come from the
+// contract after the reveal tx is finalized + pack status REVEALED.
+// No reroll, no fake reveal, no extra transaction. Tap skips to final.
+function RevealShow({cards,onClose,onAlbum}:{cards:CardT[];onClose:()=>void;onAlbum:()=>void}){
+  const reduced=useMemo(()=>{try{return window.matchMedia('(prefers-reduced-motion: reduce)').matches}catch{return false}},[])
+  const [skipped,setSkipped]=useState(reduced)
+  const [done,setDone]=useState(reduced)
+  const totalMs=reduced?0:Math.max(...cards.map((c,i)=>i*450+(RARITY_FX[c.rarity]?.dur||1.7)*1000))+350
+  useEffect(()=>{if(done)return;const t=setTimeout(()=>setDone(true),totalMs);return()=>clearTimeout(t)},[done,totalMs])
+  const skip=()=>{setSkipped(true);setDone(true)}
+  const best=cards.some(c=>c.rarity==='LEGENDARY')?'LEGENDARY':cards.some(c=>c.rarity==='EPIC')?'EPIC':cards.some(c=>c.rarity==='RARE')?'RARE':'COMMON'
+  return <div className={`revealOverlay fx-${best.toLowerCase()}${skipped?' skipped':''}`} role="dialog" aria-label="Pack reveal" onClick={()=>{if(!done)skip()}}>
+    <div className="revealRays" aria-hidden="true"/>
+    <h2 className="revealTitle">{done?'🎉 Pack opened!':'✨ Something is coming…'}</h2>
+    <div className={`revealStage${cards.length>1?' multi':''}`}>
+      {cards.map((c,i)=>{
+        const fx=RARITY_FX[c.rarity]||RARITY_FX.COMMON
+        const delay=i*0.45
+        // Deterministic particle spread seeded by card id (visual only).
+        const parts=Array.from({length:fx.particles},(_,k)=>{
+          const seed=(c.card_id*97+k*57)%360; const dist=70+((c.card_id*31+k*43)%90)
+          const rad=seed*Math.PI/180
+          return {x:Math.cos(rad)*dist,y:Math.sin(rad)*dist-30,s:4+((k*7+c.card_id)%6),d:delay+fx.dur*0.72}
+        })
+        return <div key={c.card_id} className={`revealSlot r-${c.rarity.toLowerCase()}`} style={{['--rc' as any]:fx.color,['--dur' as any]:`${fx.dur}s`,['--delay' as any]:`${delay}s`}}>
+          <div className="revealGlow" aria-hidden="true"/>
+          <div className="mysteryCard" aria-hidden="true">
+            <span className="mysteryBall">⚽</span><strong>TAVERN FC</strong><span>🎴</span>
+            <svg className="cracks" viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden="true">
+              <polyline points="50,8 44,34 56,52 42,78 54,104 46,132"/>
+              <polyline points="44,34 24,48 12,44"/><polyline points="56,52 78,62 90,56"/>
+              <polyline points="42,78 20,92 8,88"/><polyline points="54,104 76,116 88,110"/>
+            </svg>
+          </div>
+          <div className="burst" aria-hidden="true">{parts.map((pt,k)=><i key={k} style={{['--x' as any]:`${pt.x}px`,['--y' as any]:`${pt.y}px`,width:pt.s,height:pt.s,animationDelay:`${pt.d}s`}}/>)}</div>
+          <div className="revealReal"><PlayerCard c={c}/></div>
+        </div>
+      })}
+    </div>
+    {!done&&<p className="revealHint">Tap anywhere to skip</p>}
+    {done&&<div className="revealBtns" onClick={e=>e.stopPropagation()}>
+      <button className="primary" onClick={onAlbum}>📒 See in Album</button>
+      <button onClick={onClose}>Keep opening packs</button>
+    </div>}
+  </div>
+}
+
 export default function App(){
   const [tab,setTab]=useState<'packs'|'album'|'team'|'market'|'how'>('packs')
   const [account,setAccount]=useState('')
@@ -88,6 +141,8 @@ export default function App(){
   const [onchainPending,setOnchainPending]=useState<any[]>([])
   const [manualSecret,setManualSecret]=useState<Record<number,string>>({})
   const [revealed,setRevealed]=useState<CardT[]>([])
+  const [revealShow,setRevealShow]=useState(false)
+  const lastRevealFinalized=useRef(false)
   const [filter,setFilter]=useState('ALL')
   const [team,setTeam]=useState<number[]>([])
   const [grade,setGrade]=useState<any>(null)
@@ -219,6 +274,13 @@ export default function App(){
       const receipt:any=await client.waitForTransactionReceipt({hash,waitUntil:'decided',retries:80,interval:3000})
       const exec=receipt?.txExecutionResultName||receipt?.executionResultName||''
       if(exec&&exec!=='FINISHED_WITH_RETURN')throw new Error(`${label} execution failed on-chain (${exec}) — state unchanged, safe to retry.`)
+      if(functionName==='reveal_pack'){
+        // Reveal animation only after finalization. If the finalization
+        // wait times out, cards still show plainly (no animation).
+        lastRevealFinalized.current=false
+        showNotice('ok',`${label} decided — finalizing on-chain before the reveal show…`,hash)
+        try{await client.waitForFinalization({hash,retries:100,interval:3000});lastRevealFinalized.current=true}catch{}
+      }
       showNotice('ok',`${label} decided on-chain.`,hash); refreshBalance(acct); return hash
     }catch(e:any){showNotice('err',e?.shortMessage||e?.message||`${label} failed`);return null}
     finally{setBusy('')}
@@ -258,7 +320,7 @@ export default function App(){
       const ids=String(pack.card_ids||'').split(',').filter(Boolean).map(Number)
       const got:CardT[]=[]
       for(const id of ids)got.push(normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(id)]})))
-      setRevealed(got); savePending(pending.filter(x=>x.commitment!==p.commitment))
+      setRevealed(got); if(lastRevealFinalized.current)setRevealShow(true); savePending(pending.filter(x=>x.commitment!==p.commitment))
       showNotice('ok',`🎉 Pack opened: ${got.map(c=>`${c.rarity} ${c.archetype}`).join(', ')}. Seed proof is on-chain in pack #${p.packId}.`)
     }catch{showNotice('ok','Pack revealed — check your Album.')}
     load()
@@ -491,6 +553,7 @@ export default function App(){
       {notice.hash&&<a href={`${EXPLORER}/tx/${notice.hash}`} target="_blank" rel="noreferrer">View tx ↗</a>}
       <button onClick={()=>setNotice(null)}>✕</button></div>}
 
+    {revealShow&&revealed.length>0&&<RevealShow cards={revealed} onClose={()=>setRevealShow(false)} onAlbum={()=>{setRevealShow(false);goTab('album')}}/>}
     {tourOpen&&<div className="tourOverlay"><div className="tourCard">
       <h2>{tour[tourStep].t}</h2><p>{tour[tourStep].b}</p>
       <div className="tourDots">{tour.map((_,i)=><span key={i} className={i===tourStep?'on':''}/>)}</div>

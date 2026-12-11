@@ -189,3 +189,65 @@ footer{border-top-color:rgba(255,255,255,.1)}
 .historyParties{font-size:13px;white-space:nowrap}
 .historyNote{font-size:12.5px;margin:10px 0 0}
 @media(max-width:640px){.historyRow{gap:7px}.historyCard{flex-basis:calc(100% - 110px)}.historyParties{white-space:normal}}
+
+/* Premium reveal show (presentation only; result already final on-chain) */
+.revealOverlay{position:fixed;inset:0;z-index:90;background:radial-gradient(700px 500px at 50% 38%,rgba(232,184,75,.14),transparent),rgba(10,11,14,.96);display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:14px;padding:18px 12px calc(18px + env(safe-area-inset-bottom));overflow-y:auto;cursor:pointer}
+.revealOverlay.fx-rare{background:radial-gradient(700px 500px at 50% 38%,rgba(59,130,246,.2),transparent),rgba(10,11,14,.96)}
+.revealOverlay.fx-epic{background:radial-gradient(700px 500px at 50% 38%,rgba(168,85,247,.24),transparent),rgba(10,11,14,.96)}
+.revealOverlay.fx-legendary{background:radial-gradient(760px 560px at 50% 38%,rgba(242,201,92,.3),transparent),rgba(10,11,14,.97)}
+.revealRays{position:absolute;inset:-40%;pointer-events:none;opacity:0;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(242,201,92,.13) 0 6deg,transparent 6deg 14deg);animation:raysIn 3.2s ease both}
+.fx-legendary .revealRays{opacity:.5;animation:raysSpin 14s linear infinite}
+@keyframes raysSpin{to{transform:rotate(360deg)}}
+@keyframes raysIn{from{opacity:0}to{opacity:.55}}
+.revealTitle{position:relative;font-size:clamp(24px,6vw,36px);margin:0;text-align:center}
+.revealStage{position:relative;display:flex;gap:14px;justify-content:center;align-items:flex-start;flex-wrap:wrap;max-width:1060px;width:100%}
+.revealSlot{position:relative;width:min(240px,80vw);min-height:340px}
+.revealStage.multi .revealSlot{width:min(190px,42vw);min-height:320px}
+.revealGlow{position:absolute;inset:6% -4%;border-radius:50%;background:radial-gradient(closest-side,var(--rc),transparent);opacity:0;filter:blur(26px);animation:glowPulse var(--dur) ease var(--delay) both;pointer-events:none}
+@keyframes glowPulse{0%,30%{opacity:0}55%{opacity:.45}72%{opacity:.95}100%{opacity:.35}}
+.mysteryCard{position:absolute;inset:0;border-radius:18px;border:2px solid rgba(232,184,75,.55);background:linear-gradient(160deg,#232833,#14171d 60%,#1d2129);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Fraunces,serif;letter-spacing:.14em;color:#E8B84B;box-shadow:0 18px 44px rgba(0,0,0,.55),inset 0 0 0 6px rgba(232,184,75,.08);animation:mysteryShake var(--dur) ease var(--delay) both;overflow:hidden}
+.mysteryBall{font-size:56px;filter:drop-shadow(0 6px 14px rgba(0,0,0,.5))}
+.mysteryCard strong{font-size:20px}
+@keyframes mysteryShake{
+ 0%{transform:none;opacity:1}
+ 18%{transform:translateX(-1px) rotate(-.4deg)}
+ 30%{transform:translateX(2px) rotate(.6deg)}
+ 42%{transform:translateX(-3px) rotate(-1deg);border-color:var(--rc)}
+ 52%{transform:translateX(4px) rotate(1.4deg) scale(1.02)}
+ 60%{transform:translateX(-5px) rotate(-1.8deg) scale(1.04);box-shadow:0 0 34px var(--rc)}
+ 68%{transform:translateX(5px) rotate(2deg) scale(1.07);box-shadow:0 0 52px var(--rc)}
+ 72%{transform:scale(1.16);opacity:1;filter:brightness(2.2)}
+ 78%,100%{transform:scale(1.35);opacity:0;filter:brightness(3)}
+}
+.cracks{position:absolute;inset:0;width:100%;height:100%;opacity:0;animation:cracksIn var(--dur) ease var(--delay) both}
+.cracks polyline{fill:none;stroke:var(--rc);stroke-width:1.6;stroke-linejoin:round;filter:drop-shadow(0 0 5px var(--rc))}
+@keyframes cracksIn{0%,34%{opacity:0}48%{opacity:.55}62%{opacity:1}72%{opacity:1}80%,100%{opacity:0}}
+.burst{position:absolute;left:50%;top:46%;pointer-events:none;z-index:3}
+.burst i{position:absolute;left:0;top:0;border-radius:50%;background:var(--rc);box-shadow:0 0 10px var(--rc);opacity:0;animation:burstFly .85s cubic-bezier(.17,.67,.35,1) both}
+.r-legendary .burst i{animation-duration:1.25s}
+@keyframes burstFly{0%{transform:translate(0,0) scale(1);opacity:1}100%{transform:translate(var(--x),var(--y)) scale(.25);opacity:0}}
+.revealReal{position:relative;opacity:0;animation:realPop var(--dur) cubic-bezier(.2,1.4,.36,1) var(--delay) both}
+@keyframes realPop{0%,71%{opacity:0;transform:scale(.55) rotateY(70deg)}80%{opacity:1;transform:scale(1.07) rotateY(0)}88%{transform:scale(.98)}100%{opacity:1;transform:none}}
+.revealSlot.r-legendary .revealReal .pcard{box-shadow:0 0 44px rgba(242,201,92,.75)}
+.revealSlot.r-epic .revealReal .pcard{box-shadow:0 0 32px rgba(168,85,247,.6)}
+.revealSlot.r-rare .revealReal .pcard{box-shadow:0 0 26px rgba(59,130,246,.55)}
+.revealSlot.r-common .revealReal .pcard{box-shadow:0 0 22px rgba(245,245,244,.4)}
+.revealHint{color:#9A8B68;font-size:13px;margin:0;position:relative}
+.revealBtns{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;position:relative;cursor:default}
+.revealBtns .primary{padding:13px 20px}
+/* Skip / reduced motion: straight to final cards */
+.revealOverlay.skipped{cursor:default}
+.revealOverlay.skipped .mysteryCard,.revealOverlay.skipped .burst,.revealOverlay.skipped .revealRays{display:none}
+.revealOverlay.skipped .revealReal{opacity:1;animation:none}
+.revealOverlay.skipped .revealGlow{opacity:.3;animation:none}
+@media(max-width:640px){
+ .revealSlot{width:min(230px,82vw);min-height:330px}
+ .revealStage.multi{gap:10px}
+ .revealStage.multi .revealSlot{width:min(168px,44vw);min-height:264px}
+ .mysteryBall{font-size:44px}
+}
+@media(prefers-reduced-motion:reduce){
+ .revealOverlay *{animation:none!important}
+ .mysteryCard,.burst,.revealRays{display:none}
+ .revealReal{opacity:1}
+}
