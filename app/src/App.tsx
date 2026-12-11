@@ -292,7 +292,7 @@ export default function App(){
       <div>
         <span className="pill">⚽ Gacha cards · honest odds</span>
         <h1>Open a pack.<br/>Collect the tavern.</h1>
-        <p>Cartoon bandit footballers, rarity locked by commit–reveal and recomputable by anyone. The AI writes each card's jurus spesial — it cannot upgrade rarity. Masked-bandit Robin Hood rules: fair for ordinary people, and the tavern takes nothing.</p>
+        <p className="heroDesc">Cartoon bandit footballers, honest commit–reveal odds. Robin Hood rules: fair for everyone, the tavern takes nothing.</p>
         <div className="heroBtns">
           <button className="primary" onClick={()=>goTab('packs')}>🎴 Open a pack</button>
           <button onClick={()=>goTab('market')}>🏪 Tavern market</button>
@@ -320,22 +320,24 @@ export default function App(){
       {tab==='packs'&&<section>
         <div className="grid">
           <div className="panel packPanel">
-            <h2>🎴 Player pack</h2><p className="bigPrice">2 GEN · 1 card</p>
-            <p className="muted">One cartoon footballer. Odds: ⚪ Common 60% · 🔵 Rare 28% · 🟣 Epic 10% · 🟡 Legendary 2%.</p>
+            <div className="packHead"><h2>🎴 Player pack</h2><p className="bigPrice">2 GEN</p></div>
+            <p className="muted packMeta">1 card · Odds 60 / 28 / 10 / 2</p>
             <button className="primary wide" disabled={!!busy} onClick={()=>commitPack('PLAYER')}>Commit Player pack · 2 GEN</button>
           </div>
           <div className="panel packPanel clubPack">
-            <h2>🏟️ Club pack</h2><p className="bigPrice">10 GEN · 5 cards</p>
-            <p className="muted">A whole cartoon club in one pack — same odds per card, <b>guaranteed at least 1 Rare-or-better</b>.</p>
+            <div className="packHead"><h2>🏟️ Club pack</h2><p className="bigPrice">10 GEN</p></div>
+            <p className="muted packMeta">5 cards · <b>≥1 Rare guaranteed</b></p>
             <button className="primary wide" disabled={!!busy} onClick={()=>commitPack('CLUB')}>Commit Club pack · 10 GEN</button>
           </div>
         </div>
-        <div className="panel" style={{marginTop:12}}>
-          <h3>🔒 How commit–reveal keeps it honest</h3>
+        <details className="panel honestDetails">
+          <summary>🔒 How commit–reveal keeps it honest <span>tap to expand</span></summary>
           <p className="muted">1) Your browser creates a secret and commits only its hash with exact payment. 2) You reveal the secret; rarity derives deterministically from seed = hash(secret + pack + owner + nonce), stored on-chain for anyone to recompute. 3) AI validators only write jurus flavor inside the rarity band. <b>Reveal within 7 days from this same browser</b> — unrevealed packs forfeit with no refund, so nobody can re-roll bad outcomes. Losing the browser secret forfeits the pack.</p>
+        </details>
+        {(coins>0)&&<div className="panel" style={{marginTop:12}}>
           {coins>=100&&<button className="primary" disabled={!!busy} onClick={()=>commitPack('COIN')}>🪙 Redeem 100 coins → free Player pack</button>}
-          {coins>0&&coins<100&&<p className="muted">🪙 {coins}/100 tavern coins toward a free Player pack (convert duplicates in Album).</p>}
-        </div>
+          {coins<100&&<p className="muted">🪙 {coins}/100 tavern coins toward a free Player pack (convert duplicates in Album).</p>}
+        </div>}
         {(pending.length>0||onchainPending.length>0)&&<div className="panel" style={{marginTop:12}}><h3>📦 Committed packs awaiting reveal</h3>
           {pending.map(p=><div key={p.commitment} className="rowBetween">
             <span>Pack #{p.packId??'?'} · {p.type} · {short(p.account)}</span>
