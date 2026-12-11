@@ -1,0 +1,391 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createClient } from 'genlayer-js'
+import { studionet } from 'genlayer-js/chains'
+
+const CONTRACT = '0x7d8EBCe7f1E7f462e118a52aB1404deF0B957f59' as const
+const EXPLORER = 'https://explorer-studio.genlayer.com'
+const CHAIN_HEX = '0xf22f' // 61999
+const RPC = 'https://studio.genlayer.com/api'
+const WC_PROJECT_ID = '5194488ab401df6dd9c95f1e360d29b4' // public, same as Tavern Judge; add tavern-fc.vercel.app in Reown allowed domains
+const GEN = 10n ** 18n
+
+type CardT = { card_id:number; owner:string; pack_id:number; rarity:string; position:string; archetype:string; club:string; speed:number; power:number; luck:number; jurus:string; status:string; listing_id:number }
+type ListingT = { listing_id:number; card_id:number; seller:string; price:string; status:string; buyer:string }
+type Pending = { packId:number|null; type:string; secret:string; commitment:string; account:string; at:number }
+const readClient:any = createClient({ chain: studionet as any })
+const short=(a?:string)=>a?`${a.slice(0,6)}…${a.slice(-4)}`:'—'
+const fmtGen=(wei:string|bigint)=>{const v=BigInt(wei||'0');const w=v/GEN;const f=(v%GEN).toString().padStart(18,'0').replace(/0+$/,'');return f?`${w}.${f.slice(0,6)}`:`${w}`}
+const parseGen=(s:string):bigint=>{const[w,f='']=s.trim().split('.');if(!/^\d+$/.test(w)||(f&&!/^\d+$/.test(f)))throw new Error('Enter a valid GEN amount');return BigInt(w)*GEN+BigInt((f+'000000000000000000').slice(0,18)||'0')}
+const normCard=(r:any):CardT=>({...r,card_id:Number(r.card_id),pack_id:Number(r.pack_id),speed:Number(r.speed),power:Number(r.power),luck:Number(r.luck),listing_id:Number(r.listing_id)})
+const normListing=(r:any):ListingT=>({...r,listing_id:Number(r.listing_id),card_id:Number(r.card_id),price:String(r.price)})
+const sha256=async(s:string)=>{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const randSecret=()=>{const a=new Uint8Array(24);crypto.getRandomValues(a);return 'tfc-'+[...a].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const RARITY_EMOJI:Record<string,string>={COMMON:'⚪',RARE:'🔵',EPIC:'🟣',LEGENDARY:'🟡'}
+const POS_EMOJI:Record<string,string>={GK:'🧤',DF:'🛡️',MF:'🎩',FW:'⚡',CAPTAIN:'🏴‍☠️'}
+const COIN_VALUES:Record<string,number>={COMMON:10,RARE:30,EPIC:100,LEGENDARY:300}
+
+function CardArt({c}:{c:CardT}){
+  // Cartoon CSS/SVG character per position — no per-card AI images.
+  const hue={GK:210,DF:150,MF:270,FW:20,CAPTAIN:45}[c.position]??45
+  return <svg viewBox="0 0 200 150" className="cardArt" aria-hidden="true">
+    <rect width="200" height="150" fill={`hsl(${hue} 45% 16%)`}/>
+    <circle cx="100" cy="62" r="34" fill={`hsl(${hue} 70% 62%)`}/>
+    <path d="M62 58 Q100 18 138 58 L138 44 Q100 8 62 44 Z" fill="#171C26"/>
+    <rect x="72" y="58" width="56" height="16" rx="8" fill="#0B0E13"/>
+    <circle cx="88" cy="66" r="4" fill="#F3E9D2"/><circle cx="112" cy="66" r="4" fill="#F3E9D2"/>
+    <path d="M52 150 Q100 104 148 150 Z" fill={`hsl(${hue} 65% 42%)`}/>
+    <circle cx="158" cy="122" r="17" fill="#F3E9D2"/><path d="M148 112 l10 8 10-8 M148 132 l10-8 10 8" stroke="#171C26" fill="none" strokeWidth="3"/>
+    <text x="14" y="34" fontSize="26">{POS_EMOJI[c.position]||'⚽'}</text>
+  </svg>
+}
+function PlayerCard({c,children,selected,onClick}:{c:CardT;children?:any;selected?:boolean;onClick?:()=>void}){
+  return <div className={`pcard r-${c.rarity.toLowerCase()} ${selected?'sel':''}`} onClick={onClick}>
+    <div className="pcardTop"><span>{RARITY_EMOJI[c.rarity]} {c.rarity}</span><span>#{c.card_id}</span></div>
+    <CardArt c={c}/>
+    <strong className="pcardName">{c.archetype}</strong>
+    <div className="pcardClub">{c.position} · {c.club}</div>
+    <div className="pcardStats"><span>SPD {c.speed}</span><span>POW {c.power}</span><span>LCK {c.luck}</span></div>
+    <p className="pcardJurus">“{c.jurus}”</p>
+    {children}
+  </div>
+}
+
+export default function App(){
+  const [tab,setTab]=useState<'packs'|'album'|'team'|'market'|'how'>('packs')
+  const [account,setAccount]=useState('')
+  const [balance,setBalance]=useState<bigint|null>(null)
+  const [cards,setCards]=useState<CardT[]>(()=>{try{return JSON.parse(localStorage.getItem('tavern-fc:cards')||'[]')}catch{return[]}})
+  const [listings,setListings]=useState<ListingT[]>([])
+  const [listingCards,setListingCards]=useState<Record<number,CardT>>({})
+  const [coins,setCoins]=useState(0)
+  const [counts,setCounts]=useState<any>(null)
+  const [pending,setPending]=useState<Pending[]>(()=>{try{return JSON.parse(localStorage.getItem('tavern-fc:pending')||'[]')}catch{return[]}})
+  const [revealed,setRevealed]=useState<CardT[]>([])
+  const [filter,setFilter]=useState('ALL')
+  const [team,setTeam]=useState<number[]>([])
+  const [grade,setGrade]=useState<any>(null)
+  const [listPrice,setListPrice]=useState<Record<number,string>>({})
+  const [busy,setBusy]=useState('')
+  const [claiming,setClaiming]=useState(false)
+  const [loadError,setLoadError]=useState('')
+  const [notice,setNotice]=useState<{kind:'ok'|'err';text:string;hash?:string}|null>(null)
+  const [musicOn,setMusicOn]=useState(false)
+  const [tourOpen,setTourOpen]=useState(()=>{try{return !localStorage.getItem('tavern-fc:tour-hide') && !new URLSearchParams(location.search).has('notour')}catch{return false}})
+  const [tourStep,setTourStep]=useState(0)
+  const [dontShow,setDontShow]=useState(false)
+  const contentRef=useRef<HTMLDivElement>(null)
+  const providerRef=useRef<any>(null); const wcRef=useRef<any>(null)
+  const musicRef=useRef<any>(null); const noticeTimer=useRef<number|undefined>(undefined)
+  const goTab=(k:typeof tab)=>{setTab(k);requestAnimationFrame(()=>contentRef.current?.scrollIntoView({behavior:'smooth',block:'start'}))}
+  const closeTour=()=>{setTourOpen(false);try{dontShow?localStorage.setItem('tavern-fc:tour-hide','1'):localStorage.removeItem('tavern-fc:tour-hide')}catch{}}
+  const showNotice=(kind:'ok'|'err',text:string,hash?:string)=>{setNotice({kind,text,hash});window.clearTimeout(noticeTimer.current);noticeTimer.current=window.setTimeout(()=>setNotice(null),15000)}
+  const savePending=(p:Pending[])=>{setPending(p);try{localStorage.setItem('tavern-fc:pending',JSON.stringify(p))}catch{}}
+
+  const toggleMusic=()=>{
+    if(musicRef.current){window.clearInterval(musicRef.current.timer);musicRef.current.gain.gain.linearRampToValueAtTime(0,musicRef.current.ctx.currentTime+0.4);const ctx=musicRef.current.ctx;setTimeout(()=>ctx.close().catch(()=>{}),500);musicRef.current=null;setMusicOn(false);return}
+    const Ctx=window.AudioContext||(window as any).webkitAudioContext; if(!Ctx){showNotice('err','WebAudio not available.');return}
+    const ctx:AudioContext=new Ctx(); const gain=ctx.createGain(); gain.gain.value=0.04; gain.connect(ctx.destination)
+    const melody=[392,440,523.25,440,392,349.23,392,293.66,392,0,440,523.25]; const bass=[98,0,130.81,0,98,0,146.83,0,98,0,130.81,0]; let step=0
+    const pluck=(f:number,v:number,d:number,t:OscillatorType)=>{if(!f)return;const o=ctx.createOscillator();const g=ctx.createGain();o.type=t;o.frequency.value=f;g.gain.setValueAtTime(v,ctx.currentTime);g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+d);o.connect(g);g.connect(gain);o.start();o.stop(ctx.currentTime+d)}
+    const tick=()=>{pluck(melody[step%melody.length],0.45,0.8,'triangle');pluck(bass[step%bass.length],0.3,1.2,'sine');step++}
+    tick(); const timer=window.setInterval(tick,560); musicRef.current={ctx,timer,gain}; setMusicOn(true)
+  }
+
+  const load=useCallback(async(addr=account)=>{
+    try{
+      const c:any=await readClient.readContract({address:CONTRACT,functionName:'get_counts',args:[]}); setCounts(c)
+      const total=Number(c.listings||0); const rows:any[]=[]
+      for(let off=0;off<total;off+=50){const r:any=await readClient.readContract({address:CONTRACT,functionName:'get_listings',args:[BigInt(off),50n]});rows.push(...r)}
+      const open=rows.map(normListing).filter(l=>l.status==='OPEN').reverse(); setListings(open)
+      const lc:Record<number,CardT>={}
+      await Promise.all(open.slice(0,30).map(async l=>{try{lc[l.card_id]=normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(l.card_id)]}))}catch{}}))
+      setListingCards(lc)
+      if(addr){
+        const mine:any=await readClient.readContract({address:CONTRACT,functionName:'get_cards_of',args:[addr,0n,50n]})
+        const norm=mine.map(normCard); setCards(norm); try{localStorage.setItem('tavern-fc:cards',JSON.stringify(norm))}catch{}
+        const cn:any=await readClient.readContract({address:CONTRACT,functionName:'get_coins',args:[addr]}); setCoins(Number(cn))
+      }
+      setLoadError('')
+    }catch(e:any){setLoadError('StudioNet RPC is slow right now — showing last known data. Refresh in a bit.')}
+  },[account])
+  useEffect(()=>{load()},[load])
+
+  const initWC=async():Promise<any>=>{
+    if(wcRef.current)return wcRef.current
+    const {EthereumProvider}=await import('@walletconnect/ethereum-provider')
+    const wc:any=await EthereumProvider.init({projectId:WC_PROJECT_ID,chains:[61999],optionalChains:[61999],rpcMap:{61999:RPC},showQrModal:true,qrModalOptions:{themeMode:'dark'},optionalMethods:['wallet_addEthereumChain','wallet_switchEthereumChain','eth_sendTransaction','personal_sign'],metadata:{name:'Tavern FC',description:'Gacha cards at the tavern — GenLayer StudioNet testnet. Test GEN only, no real monetary value.',url:'https://tavern-fc.vercel.app',icons:['https://tavern-fc.vercel.app/og-image.jpg']}})
+    wc.on?.('accountsChanged',(a:string[])=>setAccount(a?.[0]||''))
+    wc.on?.('disconnect',()=>{if(providerRef.current===wc){providerRef.current=null;setAccount('')}})
+    wcRef.current=wc; return wc
+  }
+  useEffect(()=>{
+    const eth=(window as any).ethereum
+    if(eth){providerRef.current=eth;eth.request?.({method:'eth_accounts'}).then((a:string[])=>a?.[0]&&setAccount(a[0])).catch(()=>{});const on=(a:string[])=>setAccount(a?.[0]||'');eth.on?.('accountsChanged',on);return()=>eth.removeListener?.('accountsChanged',on)}
+    let cancelled=false
+    initWC().then((wc:any)=>{if(cancelled||!wc.session)return;const a=wc.accounts||[];if(a[0]){providerRef.current=wc;setAccount(a[0])}}).catch(()=>{})
+    return()=>{cancelled=true}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[])
+  const refreshBalance=useCallback(async(addr=account)=>{if(!addr){setBalance(null);return}try{const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_getBalance',params:[addr,'latest']})});const j=await r.json();if(j.result)setBalance(BigInt(j.result))}catch{}},[account])
+  useEffect(()=>{refreshBalance();const t=setInterval(()=>refreshBalance(),30000);return()=>clearInterval(t)},[refreshBalance])
+  useEffect(()=>{if(account)load(account)},[account]) // eslint-disable-line
+
+  const ensureChain=async(eth:any)=>{
+    try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]})}
+    catch(e:any){try{await eth.request({method:'wallet_addEthereumChain',params:[{chainId:CHAIN_HEX,chainName:'GenLayer StudioNet',nativeCurrency:{name:'GEN',symbol:'GEN',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[EXPLORER]}]});await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]}).catch(()=>{})}catch{throw e}}
+  }
+  const connect=async():Promise<string>=>{
+    try{
+      let eth=(window as any).ethereum; let accounts:string[]
+      if(eth){accounts=await eth.request({method:'eth_requestAccounts'})}
+      else{showNotice('ok','Opening WalletConnect — pick your wallet app…');eth=await initWC();accounts=await eth.enable()}
+      if(!accounts?.[0])throw new Error('No account returned by wallet')
+      providerRef.current=eth; await ensureChain(eth); setAccount(accounts[0]); showNotice('ok',`Connected ${short(accounts[0])} on StudioNet.`); return accounts[0]
+    }catch(e:any){showNotice('err',e?.message||'Wallet connection failed');return ''}
+  }
+  const claimFaucet=async()=>{
+    let addr=account; if(!addr){addr=await connect();if(!addr)return}
+    setClaiming(true)
+    try{const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'sim_fundAccount',params:[addr,10000000000000000000]})});const j=await r.json();if(j.error)throw new Error(j.error.message||'Faucet claim failed');showNotice('ok','💧 10 test GEN claimed. Testnet GEN only — no real monetary value.');setTimeout(()=>refreshBalance(addr),2500);setTimeout(()=>refreshBalance(addr),6000)}
+    catch(e:any){showNotice('err',e?.message||'Faucet claim failed')}finally{setClaiming(false)}
+  }
+  const write=async(label:string,functionName:string,args:any[],value=0n)=>{
+    let acct=account; if(!acct||!providerRef.current){acct=await connect();if(!acct)return null}
+    const eth=providerRef.current; if(!eth){showNotice('err','Wallet not connected — tap Connect wallet first.');return null}
+    setBusy(`${label}…`)
+    try{
+      showNotice('ok',`${label}: switching wallet to StudioNet (61999)…`); await ensureChain(eth)
+      const client:any=createClient({chain:studionet as any,account:acct as any,provider:eth})
+      showNotice('ok',`${label}: estimating fees…`)
+      const est=await Promise.race([client.estimateTransactionFeesForWrite({address:CONTRACT,functionName,args,value}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('fee-estimate-timeout')),20000))]).catch(async(e:any)=>{if(e?.message!=='fee-estimate-timeout')throw e;return client.estimateTransactionFees()})
+      showNotice('ok',`${label}: check your wallet — signature popup should appear now 👛`)
+      const hash=await client.writeContract({address:CONTRACT,functionName,args,value,fees:{distribution:est.distribution,feeValue:est.feeValue}})
+      showNotice('ok',`${label} submitted — waiting for validators…`,hash)
+      await client.waitForTransactionReceipt({hash,waitUntil:'decided',retries:80,interval:3000})
+      showNotice('ok',`${label} decided on-chain.`,hash); refreshBalance(acct); return hash
+    }catch(e:any){showNotice('err',e?.shortMessage||e?.message||`${label} failed`);return null}
+    finally{setBusy('')}
+  }
+
+  const findPackId=async(commitment:string,guess:number|null)=>{
+    const c:any=await readClient.readContract({address:CONTRACT,functionName:'get_counts',args:[]})
+    const total=Number(c.packs||0)
+    for(let id=total-1;id>=Math.max(0,total-25);id--){
+      try{const p:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(id)]});if(String(p.commitment).toLowerCase()===commitment)return id}catch{}
+    }
+    return guess
+  }
+  const commitPack=async(type:'PLAYER'|'CLUB'|'COIN')=>{
+    let acct=account; if(!acct){acct=await connect();if(!acct)return}
+    const secret=randSecret(); const commitment=await sha256(secret)
+    let guess:number|null=null
+    try{const c:any=await readClient.readContract({address:CONTRACT,functionName:'get_counts',args:[]});guess=Number(c.packs||0)}catch{}
+    const entry:Pending={packId:guess,type:type==='COIN'?'PLAYER (coins)':type,secret,commitment,account:acct,at:Date.now()}
+    savePending([entry,...pending])
+    const hash=type==='COIN'
+      ? await write('Redeem coin pack','redeem_coin_pack',[commitment])
+      : await write(`Commit ${type} pack`,'commit_pack',[type,commitment],type==='CLUB'?10n*GEN:2n*GEN)
+    if(!hash){savePending(pending);return}
+    const realId=await findPackId(commitment,guess).catch(()=>guess)
+    savePending([{...entry,packId:realId},...pending])
+    showNotice('ok',`Pack #${realId} committed 🔒 Secret saved in this browser — reveal from this same device. Unrevealed packs forfeit after 7 days, no refund (anti re-roll).`)
+    load(acct)
+  }
+  const revealPack=async(p:Pending)=>{
+    if(p.packId===null){showNotice('err','Pack id unknown — refresh and check pending packs.');return}
+    const hash=await write(`Reveal pack #${p.packId}`,'reveal_pack',[BigInt(p.packId),p.secret])
+    if(!hash)return
+    try{
+      const pack:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(p.packId)]})
+      const ids=String(pack.card_ids||'').split(',').filter(Boolean).map(Number)
+      const got:CardT[]=[]
+      for(const id of ids)got.push(normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(id)]})))
+      setRevealed(got); savePending(pending.filter(x=>x.commitment!==p.commitment))
+      showNotice('ok',`🎉 Pack opened: ${got.map(c=>`${c.rarity} ${c.archetype}`).join(', ')}. Seed proof is on-chain in pack #${p.packId}.`)
+    }catch{showNotice('ok','Pack revealed — check your Album.')}
+    load()
+  }
+  const convertDup=async(c:CardT)=>{if(await write(`Convert duplicate #${c.card_id}`,'convert_duplicate',[BigInt(c.card_id)]))load()}
+  const listCard=async(c:CardT)=>{
+    try{const price=parseGen(listPrice[c.card_id]||'1');if(price<10n**15n||price>100n*GEN)throw new Error('Price must be 0.001–100 GEN')
+      if(await write(`List card #${c.card_id}`,'list_card',[BigInt(c.card_id),price]))load()
+    }catch(e:any){showNotice('err',e.message)}
+  }
+  const buyListing=async(l:ListingT)=>{if(await write(`Buy listing #${l.listing_id}`,'buy_card',[BigInt(l.listing_id)],BigInt(l.price))){showNotice('ok','Bought! Seller payout dispatched — lands after finalization.');load()}}
+  const cancelListing=async(l:ListingT)=>{if(await write(`Cancel listing #${l.listing_id}`,'cancel_listing',[BigInt(l.listing_id)]))load()}
+  const rateTeam=async()=>{
+    if(team.length!==5){showNotice('err','Pick exactly 5 cards for your formation.');return}
+    const hash=await write('Rate formation','rate_formation',[team.map(BigInt)])
+    if(hash)setGrade({note:'Formation rated on-chain — grade is in the transaction result on the explorer. Cooldown 5 minutes between ratings.',hash})
+  }
+  const dupKeys=useMemo(()=>{const m=new Map<string,number>();cards.forEach(c=>{const k=c.archetype+'|'+c.rarity;m.set(k,(m.get(k)||0)+1)});return m},[cards])
+  const isDup=(c:CardT)=>(dupKeys.get(c.archetype+'|'+c.rarity)||0)>1
+  const visibleCards=cards.filter(c=>filter==='ALL'||c.rarity===filter)
+  const tour=[
+    {t:'⚽ Welcome to Tavern FC',b:'Cartoon football gacha cards at the bandit tavern. Collect players, build your five, trade in the market. StudioNet testnet — test GEN has no real monetary value.'},
+    {t:'1 · Connect + faucet',b:'Connect your wallet (mobile browser works via WalletConnect), then tap 💧 Get 10 test GEN.'},
+    {t:'2 · Open a pack',b:'Player pack 2 GEN = 1 card. Club pack 10 GEN = 5 cards, guaranteed at least 1 Rare. Odds: Common 60% · Rare 28% · Epic 10% · Legendary 2%.'},
+    {t:'3 · Commit → reveal',b:'Your browser locks a secret hash first, then you reveal. Rarity is deterministic from the seed — anyone can recompute it. AI only writes the funny jurus, it cannot upgrade rarity. Reveal within 7 days or the pack forfeits (anti re-roll).'},
+    {t:'4 · Album, team, market',b:'Duplicates convert to tavern coins (100 = free Player pack). Pick 5 for an AI formation grade. List cards in the market — exact price, no fee, no admin.'},
+  ]
+
+  return <div className="app">
+    <header className="topbar">
+      <div className="brand"><img src="/mascot.webp" alt="Tavern FC mascot"/><div><strong>Tavern FC</strong><span>GenLayer StudioNet · testnet</span></div></div>
+      <button className="walletBtn" onClick={connect}>{account?`${short(account)}${balance!==null?` · ${fmtGen(balance)} GEN`:''}`:'Connect wallet'}</button>
+    </header>
+
+    <section className="panel faucetBar">
+      <div><strong>🪙 Need test GEN for packs?</strong><div className="muted">Testnet GEN only — no real monetary value. {coins>0&&<>You have <b>{coins} tavern coins</b>.</>}</div></div>
+      <div className="rowWrap">
+        <button className="primary" disabled={claiming} onClick={claimFaucet}>{claiming?'Claiming…':'💧 Get 10 test GEN'}</button>
+        <button onClick={toggleMusic}>{musicOn?'🔇 Stop music':'🎵 Tavern music'}</button>
+      </div>
+    </section>
+
+    <section className="hero">
+      <img className="heroImg" src="/mascot.webp" alt="Masked bandit tavern mascot"/>
+      <div>
+        <span className="pill">⚽ Gacha cards · honest odds</span>
+        <h1>Open a pack.<br/>Collect the tavern.</h1>
+        <p>Cartoon bandit footballers, rarity locked by commit–reveal and recomputable by anyone. The AI writes each card's jurus spesial — it cannot upgrade rarity. Masked-bandit Robin Hood rules: fair for ordinary people, and the tavern takes nothing.</p>
+        <div className="heroBtns">
+          <button className="primary" onClick={()=>goTab('packs')}>🎴 Open a pack</button>
+          <button onClick={()=>goTab('market')}>🏪 Tavern market</button>
+          <button className="ghost" onClick={()=>{setTourStep(0);setTourOpen(true)}}>🍻 30-second tour</button>
+        </div>
+        <div className="stats">
+          <span>🎴 {counts?Number(counts.cards):'—'} cards minted</span>
+          <span>📦 {counts?Number(counts.packs):'—'} packs</span>
+          <span>🏪 {listings.length} open listings</span>
+          <span>Odds 60 / 28 / 10 / 2</span>
+        </div>
+      </div>
+    </section>
+
+    {loadError&&<div className="notice err" style={{position:'static'}}>{loadError}</div>}
+    {busy&&<div className="notice" style={{position:'static'}}>⏳ {busy}</div>}
+
+    <div ref={contentRef} style={{scrollMarginTop:76}}>
+      <nav className="tabs">
+        {([['packs','🎴 Packs'],['album','📒 Album'],['team','⚽ Team'],['market','🏪 Market'],['how','🍻 How']] as const).map(([k,label])=>
+          <button key={k} className={tab===k?'active':''} onClick={()=>goTab(k)}>{label}</button>)}
+        <button className="ghost" onClick={()=>load()}>↻ Refresh</button>
+      </nav>
+
+      {tab==='packs'&&<section>
+        <div className="grid">
+          <div className="panel packPanel">
+            <h2>🎴 Player pack</h2><p className="bigPrice">2 GEN · 1 card</p>
+            <p className="muted">One cartoon footballer. Odds: ⚪ Common 60% · 🔵 Rare 28% · 🟣 Epic 10% · 🟡 Legendary 2%.</p>
+            <button className="primary wide" disabled={!!busy} onClick={()=>commitPack('PLAYER')}>Commit Player pack · 2 GEN</button>
+          </div>
+          <div className="panel packPanel clubPack">
+            <h2>🏟️ Club pack</h2><p className="bigPrice">10 GEN · 5 cards</p>
+            <p className="muted">A whole cartoon club in one pack — same odds per card, <b>guaranteed at least 1 Rare-or-better</b>.</p>
+            <button className="primary wide" disabled={!!busy} onClick={()=>commitPack('CLUB')}>Commit Club pack · 10 GEN</button>
+          </div>
+        </div>
+        <div className="panel" style={{marginTop:12}}>
+          <h3>🔒 How commit–reveal keeps it honest</h3>
+          <p className="muted">1) Your browser creates a secret and commits only its hash with exact payment. 2) You reveal the secret; rarity derives deterministically from seed = hash(secret + pack + owner + nonce), stored on-chain for anyone to recompute. 3) AI validators only write jurus flavor inside the rarity band. <b>Reveal within 7 days from this same browser</b> — unrevealed packs forfeit with no refund, so nobody can re-roll bad outcomes. Losing the browser secret forfeits the pack.</p>
+          {coins>=100&&<button className="primary" disabled={!!busy} onClick={()=>commitPack('COIN')}>🪙 Redeem 100 coins → free Player pack</button>}
+          {coins>0&&coins<100&&<p className="muted">🪙 {coins}/100 tavern coins toward a free Player pack (convert duplicates in Album).</p>}
+        </div>
+        {pending.length>0&&<div className="panel" style={{marginTop:12}}><h3>📦 Committed packs awaiting reveal</h3>
+          {pending.map(p=><div key={p.commitment} className="rowBetween">
+            <span>Pack #{p.packId??'?'} · {p.type} · {short(p.account)}</span>
+            <span className="rowWrap">
+              <button onClick={async()=>{try{await navigator.clipboard.writeText(p.secret);showNotice('ok','Secret copied — keep it safe, it reveals this pack.')}catch{showNotice('err','Copy failed')}}}>Copy secret</button>
+              <button className="primary" disabled={!!busy} onClick={()=>revealPack(p)}>🎉 Reveal</button>
+            </span></div>)}
+        </div>}
+        {revealed.length>0&&<div style={{marginTop:14}}><h2>🎉 You got:</h2>
+          <div className="cardGrid">{revealed.map((c,i)=><div key={c.card_id} className="flipIn" style={{animationDelay:`${i*0.18}s`}}><PlayerCard c={c}/></div>)}</div>
+          <button onClick={()=>goTab('album')}>📒 See in Album</button>
+        </div>}
+      </section>}
+
+      {tab==='album'&&<section>
+        <div className="filters">{['ALL','COMMON','RARE','EPIC','LEGENDARY'].map(f=><button key={f} className={filter===f?'active':''} onClick={()=>setFilter(f)}>{f==='ALL'?'All':`${RARITY_EMOJI[f]} ${f}`}</button>)}
+          <span className="muted" style={{alignSelf:'center'}}>{account?`${cards.length} cards · 🪙 ${coins} coins`:'Connect wallet to see your album'}</span></div>
+        {visibleCards.length===0?<div className="empty">{account?'No cards yet — open a pack! 🎴':'Connect your wallet, claim test GEN, open your first pack.'}</div>
+        :<div className="cardGrid">{visibleCards.map(c=><PlayerCard key={c.card_id} c={c}>
+          <div className="cardActions">
+            {c.listing_id>0?<span className="badge ready">🏪 Listed #{c.listing_id}</span>:<>
+              <span className="rowWrap"><input inputMode="decimal" value={listPrice[c.card_id]??'1'} onChange={e=>setListPrice({...listPrice,[c.card_id]:e.target.value})} aria-label="List price GEN"/><span className="muted">GEN</span>
+              <button disabled={!!busy} onClick={()=>listCard(c)}>List</button></span>
+              {isDup(c)&&<button disabled={!!busy} onClick={()=>convertDup(c)}>♻️ Duplicate → {COIN_VALUES[c.rarity]} coins</button>}
+            </>}
+          </div></PlayerCard>)}</div>}
+      </section>}
+
+      {tab==='team'&&<section>
+        <div className="panel"><h2>⚽ Your tavern five</h2>
+          <p className="muted">Tap 5 of your cards, then let the tavern coach AI grade chemistry S/A/B/C. No stakes, 5-minute cooldown. Selected: <b>{team.length}/5</b></p>
+          <button className="primary" disabled={!!busy||team.length!==5} onClick={rateTeam}>🎓 Rate formation</button>
+          {grade&&<div className="gradeBox"><p>{grade.note}</p>{grade.hash&&<a href={`${EXPLORER}/tx/${grade.hash}`} target="_blank" rel="noreferrer">View rating tx ↗</a>}</div>}
+        </div>
+        {cards.length===0?<div className="empty" style={{marginTop:12}}>No cards yet — open a Club pack for an instant five! 🏟️</div>
+        :<div className="cardGrid" style={{marginTop:12}}>{cards.map(c=><PlayerCard key={c.card_id} c={c} selected={team.includes(c.card_id)}
+          onClick={()=>setTeam(team.includes(c.card_id)?team.filter(x=>x!==c.card_id):team.length<5?[...team,c.card_id]:team)}>
+          <div className="cardActions"><span className="badge">{team.includes(c.card_id)?'✅ In formation':'Tap to pick'}</span></div></PlayerCard>)}</div>}
+      </section>}
+
+      {tab==='market'&&<section>
+        <p className="muted">Exact-price listings, no tavern fee, no admin. Seller payout is dispatched on buy and lands after finalization.</p>
+        {listings.length===0?<div className="empty">No open listings — list a card from your Album 🏪</div>
+        :<div className="cardGrid">{listings.map(l=>{const c=listingCards[l.card_id];const mine=account&&l.seller.toLowerCase()===account.toLowerCase()
+          return <div key={l.listing_id}>{c?<PlayerCard c={c}>
+            <div className="cardActions"><strong>{fmtGen(l.price)} GEN</strong><span className="muted">seller {short(l.seller)}</span>
+            {mine?<button disabled={!!busy} onClick={()=>cancelListing(l)}>Cancel listing</button>
+                 :<button className="primary" disabled={!!busy} onClick={()=>buyListing(l)}>Buy · {fmtGen(l.price)} GEN</button>}</div>
+          </PlayerCard>:<div className="panel">Listing #{l.listing_id} · card #{l.card_id} · {fmtGen(l.price)} GEN</div>}</div>})}</div>}
+      </section>}
+
+      {tab==='how'&&<section className="panel">
+        <h2>🍻 How Tavern FC works</h2>
+        <ol className="howList">
+          <li><b>Connect + faucet.</b> Mobile browser via WalletConnect or desktop extension; tap 💧 for 10 test GEN.</li>
+          <li><b>Commit a pack.</b> Player 2 GEN/1 card, Club 10 GEN/5 cards with ≥1 Rare guaranteed. Odds 60/28/10/2, exact price only.</li>
+          <li><b>Reveal within 7 days</b> from the same browser. Rarity is deterministic from the on-chain seed; AI writes jurus only. Unrevealed = forfeited, no refund (anti re-roll).</li>
+          <li><b>Collect & convert.</b> Duplicates become tavern coins (10/30/100/300); 100 coins = free Player pack.</li>
+          <li><b>Team & market.</b> AI grades your five S/A/B/C. Market trades are exact-price, no fee, no admin withdrawal anywhere.</li>
+        </ol>
+        <p className="muted">Honest limits: StudioNet testnet only; test GEN, cards and coins have no monetary value, no prizes, no cash-out. Rarity is deterministic pseudo-random from commit–reveal, not casino-grade RNG. Cards are contract records, not transferable NFTs. Contract: <a href={`${EXPLORER}/address/${CONTRACT}`} target="_blank" rel="noreferrer">{short(CONTRACT)} ↗</a></p>
+        <button onClick={()=>{setTourStep(0);setTourOpen(true)}}>Replay the 30-second tour</button>
+      </section>}
+    </div>
+
+    <footer className="footer">
+      <span>Built by Bandit · </span>
+      <a href="https://github.com/Beny25/tavern-fc" target="_blank" rel="noreferrer">GitHub</a><span> · </span>
+      <a href="https://x.com/alidepok1" target="_blank" rel="noreferrer">X (Twitter)</a><span> · </span>
+      <a href={`${EXPLORER}/address/${CONTRACT}`} target="_blank" rel="noreferrer">Contract</a>
+      <div className="muted">StudioNet testnet only — test GEN has no real monetary value.</div>
+    </footer>
+
+    <nav className="bottomNav">
+      {([['packs','🎴','Packs'],['album','📒','Album'],['team','⚽','Team'],['market','🏪','Market'],['how','🍻','How']] as const).map(([k,icon,label])=>
+        <button key={k} className={tab===k?'active':''} onClick={()=>goTab(k)}><span>{icon}</span>{label}</button>)}
+    </nav>
+
+    {notice&&<div className={`notice ${notice.kind==='err'?'err':''}`}><span>{notice.text}</span>
+      {notice.hash&&<a href={`${EXPLORER}/tx/${notice.hash}`} target="_blank" rel="noreferrer">View tx ↗</a>}
+      <button onClick={()=>setNotice(null)}>✕</button></div>}
+
+    {tourOpen&&<div className="tourOverlay"><div className="tourCard">
+      <h2>{tour[tourStep].t}</h2><p>{tour[tourStep].b}</p>
+      <div className="tourDots">{tour.map((_,i)=><span key={i} className={i===tourStep?'on':''}/>)}</div>
+      <label className="checkRow"><input type="checkbox" checked={dontShow} onChange={e=>setDontShow(e.target.checked)}/> Don't show again</label>
+      <div className="rowBetween">
+        <button className="ghost" onClick={closeTour}>Skip</button>
+        <span className="rowWrap">
+          {tourStep>0&&<button onClick={()=>setTourStep(tourStep-1)}>Back</button>}
+          {tourStep<tour.length-1?<button className="primary" onClick={()=>setTourStep(tourStep+1)}>Next</button>
+            :<button className="primary" onClick={closeTour}>🎴 Open a pack</button>}
+        </span>
+      </div>
+    </div></div>}
+  </div>
+}
