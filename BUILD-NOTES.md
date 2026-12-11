@@ -27,3 +27,18 @@
   Formation rating tx accepted. Counts packs 2/cards 6/listings 1.
 - Next gate: frontend (Packs/Album/Team/Market/How, WalletConnect,
   tutorial/midi/OG) — awaiting Beny go.
+
+## Stage 3 (11 Dec 2026) — frontend ✅ live-ready, Beny Vercel import
+- App `app/` Vite+React+TS, Midnight Tavern, mobile-first: Packs
+  (Player 2 GEN / Club 10 GEN 5 cards, odds transparent, commit-reveal
+  with local secret + copy, pending-pack reveal, coin redeem),
+  Album (rarity frames, cartoon SVG, duplicate convert, list),
+  Team (pick 5, AI grade), Market (list/buy/cancel exact, no fee),
+  How. WalletConnect mobile + injected, faucet +10 test GEN,
+  tutorial tour + Don't-show-again, midi music, OG absolute
+  tavern-fc.vercel.app, footer GitHub+X, bottom nav 5 scrolls.
+- Build clean (chunk-size warning only), screenshot docs/screenshot.png
+  (VM headless RPC unreachable, honest stale note shown).
+- Repo https://github.com/Beny25/tavern-fc main. Beny: Vercel import,
+  root directory `app/`, no env vars; add tavern-fc.vercel.app to
+  Reown allowed domains for WalletConnect.
