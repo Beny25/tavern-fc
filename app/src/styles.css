@@ -316,3 +316,11 @@ footer{border-top-color:rgba(255,255,255,.1)}
 @media(min-width:760px){.heroBannerImg{width:62%;object-position:center 40%}}
 @media(max-width:759px){.heroBannerImg{object-position:62% 36%}.heroShade{background:linear-gradient(90deg,rgba(9,11,14,.93) 0%,rgba(9,11,14,.76) 44%,rgba(9,11,14,.16) 80%),linear-gradient(0deg,rgba(9,11,14,.6),transparent 50%)}}
 @media(max-width:759px){.heroBannerImg{left:auto;right:-52%;width:152%;object-position:center 34%}}
+
+.walletMenu{position:relative;min-width:0}
+.walletDropdown{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:min(300px,calc(100vw - 28px));display:flex;flex-direction:column;gap:10px;background:#1E2126;border:1px solid rgba(232,184,75,.4);border-radius:16px;padding:14px;box-shadow:0 18px 44px rgba(0,0,0,.6)}
+.walletInfo{display:flex;flex-direction:column;gap:3px;min-width:0}
+.walletLabel{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9A8B68}
+.walletAddr{font-size:12.5px;word-break:break-all;color:#F3E9D2;line-height:1.45}
+.walletInfo span{font-size:12px;color:#9A8B68;line-height:1.45}
+.disconnectBtn{color:#FF9B8A;border-color:rgba(255,155,138,.4)}

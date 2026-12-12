@@ -153,7 +153,10 @@ export default function App(){
   const [notice,setNotice]=useState<{kind:'ok'|'err';text:string;hash?:string}|null>(null)
   const [musicOn,setMusicOn]=useState(false)
   const [faucetOpen,setFaucetOpen]=useState(false)
+  const [walletOpen,setWalletOpen]=useState(false)
+  const [copied,setCopied]=useState(false)
   const faucetRef=useRef<HTMLDivElement>(null)
+  const walletRef=useRef<HTMLDivElement>(null)
   const [tourOpen,setTourOpen]=useState(()=>{try{return !localStorage.getItem('tavern-fc:tour-hide') && !new URLSearchParams(location.search).has('notour')}catch{return false}})
   const [tourStep,setTourStep]=useState(0)
   const [dontShow,setDontShow]=useState(false)
@@ -166,13 +169,13 @@ export default function App(){
   const savePending=(p:Pending[])=>{setPending(p);try{localStorage.setItem('tavern-fc:pending',JSON.stringify(p))}catch{}}
   // Faucet dropdown (top-bar 💧): close on outside tap/click or Escape.
   useEffect(()=>{
-    if(!faucetOpen)return
-    const onPointerDown=(e:PointerEvent)=>{if(!faucetRef.current?.contains(e.target as Node))setFaucetOpen(false)}
-    const onKeyDown=(e:KeyboardEvent)=>{if(e.key==='Escape')setFaucetOpen(false)}
+    if(!faucetOpen&&!walletOpen)return
+    const onPointerDown=(e:PointerEvent)=>{if(!faucetRef.current?.contains(e.target as Node))setFaucetOpen(false);if(!walletRef.current?.contains(e.target as Node))setWalletOpen(false)}
+    const onKeyDown=(e:KeyboardEvent)=>{if(e.key==='Escape'){setFaucetOpen(false);setWalletOpen(false)}}
     document.addEventListener('pointerdown',onPointerDown)
     document.addEventListener('keydown',onKeyDown)
     return()=>{document.removeEventListener('pointerdown',onPointerDown);document.removeEventListener('keydown',onKeyDown)}
-  },[faucetOpen])
+  },[faucetOpen,walletOpen])
 
   const toggleMusic=()=>{
     if(musicRef.current){window.clearInterval(musicRef.current.timer);musicRef.current.gain.gain.linearRampToValueAtTime(0,musicRef.current.ctx.currentTime+0.4);const ctx=musicRef.current.ctx;setTimeout(()=>ctx.close().catch(()=>{}),500);musicRef.current=null;setMusicOn(false);return}
@@ -243,6 +246,15 @@ export default function App(){
       if(!accounts?.[0])throw new Error('No account returned by wallet')
       providerRef.current=eth; await ensureChain(eth); setAccount(accounts[0]); showNotice('ok',`Connected ${short(accounts[0])} on StudioNet.`); return accounts[0]
     }catch(e:any){showNotice('err',e?.message||'Wallet connection failed');return ''}
+  }
+  const disconnect=async()=>{
+    try{await providerRef.current?.disconnect?.()}catch{}
+    if(providerRef.current===wcRef.current)wcRef.current=null
+    providerRef.current=null; setAccount(''); setBalance(null); setWalletOpen(false); showNotice('ok','Wallet disconnected.')
+  }
+  const copyAddress=async()=>{
+    try{await navigator.clipboard.writeText(account);setCopied(true);setTimeout(()=>setCopied(false),1600)}
+    catch{showNotice('err','Copy failed — long-press the address to copy it.')}
   }
   const claimFaucet=async()=>{
     let addr=account; if(!addr){addr=await connect();if(!addr)return}
@@ -393,7 +405,19 @@ export default function App(){
           </div>}
         </div>
         <button className={`iconBtn${musicOn?' on':''}`} aria-pressed={musicOn} aria-label={musicOn?'Turn tavern music off':'Play tavern music'} title={musicOn?'Stop tavern music':'Tavern music'} onClick={toggleMusic}>{musicOn?'🔇':'🎵'}</button>
-        <button className="walletBtn" onClick={connect}>{account?`${short(account)}${balance!==null?` · ${fmtGen(balance)} GEN`:''}`:'Connect wallet'}</button>
+        <div className="walletMenu" ref={walletRef}>
+          <button className="walletBtn" aria-haspopup={account?'menu':undefined} aria-expanded={account?walletOpen:undefined} onClick={()=>account?setWalletOpen(o=>!o):connect()}>{account?`${short(account)}${balance!==null?` · ${fmtGen(balance)} GEN`:''} ▾`:'Connect wallet'}</button>
+          {account&&walletOpen&&<div className="walletDropdown" role="menu" aria-label="Wallet">
+            <div className="walletInfo">
+              <span className="walletLabel">Connected wallet</span>
+              <strong className="walletAddr">{account}</strong>
+              <span>🪙 {balance===null?'…':fmtGen(balance)} GEN · GenLayer StudioNet (61999)</span>
+              <span>Testnet GEN only — no real monetary value.</span>
+            </div>
+            <button className="faucetItem" role="menuitem" onClick={copyAddress}>{copied?'✓ Copied':'📋 Copy address'}</button>
+            <button className="faucetItem disconnectBtn" role="menuitem" onClick={disconnect}>Disconnect</button>
+          </div>}
+        </div>
       </div>
     </header>
 
