@@ -156,6 +156,7 @@ export default function App(){
   const [walletOpen,setWalletOpen]=useState(false)
   const [pickerOpen,setPickerOpen]=useState(false)
   const [connecting,setConnecting]=useState('')
+  const [chainReady,setChainReady]=useState(false)
   const pickerResolve=useRef<((a:string)=>void)|null>(null)
   const [copied,setCopied]=useState(false)
   const faucetRef=useRef<HTMLDivElement>(null)
@@ -231,6 +232,13 @@ export default function App(){
   const clearSession=()=>{sessionKindRef.current='';try{localStorage.removeItem(SESSION_KEY)}catch{}}
   const readSession=():{kind:string;account:string}|null=>{try{const j=JSON.parse(localStorage.getItem(SESSION_KEY)||'null');return j?.account&&j?.kind?j:null}catch{return null}}
   const setConnected=(acct:string,provider:any,kind:string)=>{providerRef.current=provider;accountRef.current=acct;sessionKindRef.current=kind;setAccount(acct)}
+  // WalletConnect's eth_chainId returns a NUMBER (61999), injected wallets
+  // return hex ('0xf22f'). Comparing raw values made a correct OKX session
+  // look like wrong-chain, then cleanup disconnected it ('sambungan
+  // terputus' regression 12 Dec). Always normalize before comparing.
+  const chainIdOf=(v:any):number=>typeof v==='number'?v:typeof v==='string'?(v.startsWith('0x')?parseInt(v,16):parseInt(v,10)):NaN
+  const wcAccounts=(wc:any):string[]=>{const a:string[]=wc?.accounts||[];if(a[0])return a;const ns=wc?.session?.namespaces?.eip155?.accounts||[];return ns.map((x:string)=>x.split(':')[2]).filter(Boolean)}
+  const wcChainApproved=(wc:any)=>{const ns=wc?.session?.namespaces?.eip155;const chains:string[]=ns?.chains||(ns?.accounts||[]).map((x:string)=>x.split(':').slice(0,2).join(':'));return chains.includes('eip155:61999')}
   const clearStaleWalletStorage=()=>{
     try{Object.keys(localStorage).forEach(k=>{if(/^(wc@2:|walletconnect|WALLETCONNECT|@w3m|wagmi|reown)/i.test(k))localStorage.removeItem(k)})}catch{}
   }
@@ -249,16 +257,18 @@ export default function App(){
     const {EthereumProvider}=await import('@walletconnect/ethereum-provider')
     const wc:any=await EthereumProvider.init({projectId:WC_PROJECT_ID,chains:[61999],optionalChains:[61999],rpcMap:{61999:RPC},showQrModal:true,qrModalOptions:{themeMode:'dark'},optionalMethods:['wallet_addEthereumChain','wallet_switchEthereumChain','eth_sendTransaction','personal_sign'],metadata:{name:'Tavern FC',description:'Gacha cards at the tavern — GenLayer StudioNet testnet. Test GEN only, no real monetary value.',url:'https://app-delta-gray-10.vercel.app',icons:['https://app-delta-gray-10.vercel.app/og-image.jpg']}})
     wc.on?.('accountsChanged',(a:string[])=>{if(providerRef.current===wc&&a?.[0]){accountRef.current=a[0];setAccount(a[0])}})
-    wc.on?.('disconnect',()=>{if(providerRef.current===wc){providerRef.current=null;accountRef.current='';clearSession();setAccount('')}})
+    wc.on?.('disconnect',()=>{if(providerRef.current===wc){providerRef.current=null;accountRef.current='';clearSession();setChainReady(false);setAccount('')}})
+    wc.on?.('chainChanged',(c:any)=>{if(providerRef.current===wc)setChainReady(chainIdOf(c)===61999)})
     wcRef.current=wc; return wc
   }
   const restoreSession=async():Promise<string>=>{
     const sess=readSession()
     if(sess?.kind==='walletconnect'){
-      try{const wc=await initWC();const a:string[]=wc.accounts||[]
-        if(wc.session&&a.some(x=>x.toLowerCase()===sess.account.toLowerCase())){setConnected(sess.account,wc,'walletconnect');return sess.account}
+      try{const wc=await initWC();const a=wcAccounts(wc)
+        if(wc.session&&a.some(x=>x.toLowerCase()===sess.account.toLowerCase())){setConnected(sess.account,wc,'walletconnect');setChainReady(wcChainApproved(wc)&&chainIdOf(wc.chainId)===61999);return sess.account}
+        if(wc.session&&a[0]){setConnected(a[0],wc,'walletconnect');saveSession('walletconnect',a[0]);setChainReady(wcChainApproved(wc)&&chainIdOf(wc.chainId)===61999);return a[0]}
       }catch{}
-      clearSession();return ''
+      return ''
     }
     // Injected: explicit saved session, or legacy migration ONLY when the
     // wallet is already authorized AND already on StudioNet 61999.
@@ -269,8 +279,8 @@ export default function App(){
         if(!a?.[0])continue
         if(sess&&a[0].toLowerCase()!==sess.account.toLowerCase())continue
         const chain=await o.provider.request({method:'eth_chainId'}).catch(()=>null)
-        if(!sess&&chain!==CHAIN_HEX)continue
-        setConnected(a[0],o.provider,'injected')
+        if(!sess&&chainIdOf(chain)!==61999)continue
+        setConnected(a[0],o.provider,'injected');setChainReady(chainIdOf(chain)===61999)
         if(!sess)saveSession('injected',a[0])
         o.provider.on?.('accountsChanged',(acc:string[])=>{if(providerRef.current===o.provider&&acc?.[0]){accountRef.current=acc[0];setAccount(acc[0]);saveSession('injected',acc[0])}})
         return a[0]
@@ -289,20 +299,35 @@ export default function App(){
   useEffect(()=>{if(account)load(account)},[account]) // eslint-disable-line
 
   const ensureChain=async(eth:any)=>{
-    const current=await eth.request({method:'eth_chainId'}).catch(()=>null)
-    if(current===CHAIN_HEX)return
+    const current=chainIdOf(await eth.request({method:'eth_chainId'}).catch(()=>null))
+    if(current===61999){setChainReady(true);return}
+    const isWC=eth===wcRef.current||eth?.isWalletConnect
+    if(isWC&&!wcChainApproved(eth)){
+      // Session approved without StudioNet: sending wallet_add/switch over
+      // WalletConnect makes OKX drop the session. Keep the account session
+      // alive and guide a manual add + reconnect instead.
+      setChainReady(false)
+      throw new Error(`Wallet terhubung, tapi StudioNet belum disetujui di sesi ini. Tambah manual di aplikasi wallet: GenLayer StudioNet, chain ID 61999, RPC ${RPC}, simbol GEN — lalu Disconnect dan Connect lagi. Sesi kamu TIDAK diputus. Kalau OKX tidak bisa tambah jaringan custom, pakai MetaMask app.`)
+    }
     try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]})}
     catch(switchErr:any){
-      // 4902 = chain unknown to wallet -> add StudioNet, then switch again.
+      if(isWC){setChainReady(false);throw new Error(`Wallet belum mau pindah ke StudioNet. Tambah manual di aplikasi wallet: chain ID 61999, RPC ${RPC}, simbol GEN — lalu coba lagi. Sesi kamu TIDAK diputus. (${switchErr?.message||'chain switch failed'})`)}
+      // Injected only: 4902/non-standard unknown-chain -> add, then switch.
       try{
         await eth.request({method:'wallet_addEthereumChain',params:[{chainId:CHAIN_HEX,chainName:'GenLayer StudioNet',nativeCurrency:{name:'GEN',symbol:'GEN',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[EXPLORER]}]})
-        await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]})
+        await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]}).catch(()=>{})
       }catch(addErr:any){
+        setChainReady(false)
         throw new Error(`Wallet belum mau pindah ke StudioNet. Tambah manual di wallet: chain ID 61999, RPC ${RPC}, simbol GEN — lalu coba lagi. (${addErr?.message||switchErr?.message||'chain switch failed'})`)
       }
     }
-    const after=await eth.request({method:'eth_chainId'}).catch(()=>null)
-    if(after&&after!==CHAIN_HEX)throw new Error(`Wallet masih di chain ${parseInt(after,16)}, bukan StudioNet 61999. Pindah manual di wallet lalu coba lagi.`)
+    const after=chainIdOf(await eth.request({method:'eth_chainId'}).catch(()=>null))
+    if(after===61999){setChainReady(true);return}
+    // WalletConnect switch is local to the provider; if the session approved
+    // StudioNet the provider chainId is authoritative even if eth_chainId lags.
+    if(isWC&&wcChainApproved(eth)&&chainIdOf(eth.chainId)===61999){setChainReady(true);return}
+    setChainReady(false)
+    throw new Error(`Wallet masih di chain ${Number.isNaN(after)?'tidak diketahui':after}, bukan StudioNet 61999. Pindah manual di wallet lalu coba lagi — sesi kamu TIDAK diputus.`)
   }
   // Connect ALWAYS shows the picker first (never silently grabs MetaMask).
   // Internal callers (faucet/write) await the picker's result.
@@ -326,21 +351,28 @@ export default function App(){
         accounts=await eth.request({method:'eth_requestAccounts'})
       }else{
         showNotice('ok','Membuka WalletConnect — pilih OKX Wallet / MetaMask app…')
-        // Fresh session every explicit WalletConnect pick: a stale saved
-        // session must never silently reconnect the wrong wallet.
-        if(wcRef.current?.session){try{await wcRef.current.disconnect()}catch{} wcRef.current=null; clearStaleWalletStorage()}
+        // Reuse a live session: disconnecting + wiping storage on every
+        // explicit pick is what made OKX show 'sambungan terputus'.
+        // Switching wallets goes through Disconnect/Ganti wallet first.
         eth=await initWC()
-        try{accounts=await eth.enable()}
-        catch(firstErr:any){
-          // One retry from a clean slate (stale pairing in localStorage).
-          try{await eth.disconnect?.()}catch{} wcRef.current=null; clearStaleWalletStorage()
-          eth=await initWC(); accounts=await eth.enable()
+        accounts=wcAccounts(eth)
+        if(!eth.session||!accounts[0]){
+          try{accounts=await eth.enable()}
+          catch(firstErr:any){
+            if(eth.session){accounts=wcAccounts(eth)}
+            else throw firstErr
+          }
+          if(!accounts?.[0])accounts=wcAccounts(eth)
         }
       }
       if(!accounts?.[0])throw new Error('Wallet tidak mengembalikan alamat. Coba lagi ya.')
-      showNotice('ok','Menyambungkan ke StudioNet (61999) — setujui tambah/pindah jaringan di wallet…')
-      await ensureChain(eth)
-      setConnected(accounts[0],eth,kind); saveSession(kind,accounts[0]); try{localStorage.removeItem(NO_AUTO)}catch{} showNotice('ok',`Terhubung ${short(accounts[0])} di StudioNet. 🎉`); settlePicker(accounts[0]); return accounts[0]
+      // Account session is established first and PRESERVED even if the
+      // chain step fails — never disconnect a good session over chain.
+      setConnected(accounts[0],eth,kind); saveSession(kind,accounts[0]); try{localStorage.removeItem(NO_AUTO)}catch{}
+      showNotice('ok','Menyambungkan ke StudioNet (61999)…')
+      try{await ensureChain(eth)}
+      catch(chainErr:any){showNotice('err',chainErr?.message||'Belum di StudioNet — sesi tetap terhubung.');settlePicker(accounts[0]);return accounts[0]}
+      showNotice('ok',`Terhubung ${short(accounts[0])} di StudioNet. 🎉`); settlePicker(accounts[0]); return accounts[0]
     }catch(e:any){
       // Failed connect: show the wallet choices again, and persist NOTHING.
       // WalletConnect writes pairing keys to localStorage during init/enable
@@ -349,8 +381,11 @@ export default function App(){
       // Success = account AND wallet on StudioNet 61999 after auto
       // add/switch (ensureChain above). Wrong chain = failure: persist
       // nothing, show picker again. Injected permission is revoked too.
-      if(kind==='walletconnect'){try{await wcRef.current?.disconnect?.()}catch{} wcRef.current=null; clearStaleWalletStorage()}
-      else{try{await injected?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}}
+      // Only clean up when NO session was established. If a session exists
+      // (e.g. chain step failed), keep it — disconnecting here caused the
+      // OKX 'sambungan terputus' loop.
+      if(kind==='walletconnect'&&!wcRef.current?.session){wcRef.current=null}
+      else if(kind==='injected'){try{await injected?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}}
       if(!accountRef.current)providerRef.current=null
       const msg=e?.code===4001?'Koneksi ditolak di wallet. Pilih wallet lagi di bawah ya.':(e?.message||'Koneksi wallet gagal')
       showNotice('err',msg); setConnecting(''); setPickerOpen(true); return ''
@@ -360,7 +395,7 @@ export default function App(){
     try{await wcRef.current?.disconnect?.()}catch{}
     wcRef.current=null; providerRef.current=null; accountRef.current=''; clearSession(); clearStaleWalletStorage()
     try{localStorage.setItem(NO_AUTO,'1')}catch{}
-    setAccount(''); setBalance(null)
+    setAccount(''); setBalance(null); setChainReady(false)
     showNotice('ok','Koneksi lama dibersihkan. Sekarang pilih wallet yang benar 👇')
   }
   const disconnect=async(openPicker=false)=>{
@@ -368,11 +403,11 @@ export default function App(){
     try{await prov?.disconnect?.()}catch{}
     // Injected wallets have no real disconnect: revoke permission if the
     // wallet supports it, and always block silent auto-reconnect.
-    try{await prov?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}
+    if(sessionKindRef.current==='injected'){try{await prov?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}}
     if(wcRef.current&&wcRef.current!==prov){try{await wcRef.current.disconnect()}catch{}}
     wcRef.current=null; providerRef.current=null; accountRef.current=''; clearSession(); clearStaleWalletStorage()
     try{localStorage.setItem(NO_AUTO,'1')}catch{}
-    setAccount(''); setBalance(null); setWalletOpen(false)
+    setAccount(''); setBalance(null); setWalletOpen(false); setChainReady(false)
     if(openPicker){connect()}else showNotice('ok','Wallet terputus. Tap Connect wallet untuk pilih wallet lain.')
   }
   const copyAddress=async()=>{
@@ -534,7 +569,7 @@ export default function App(){
             <div className="walletInfo">
               <span className="walletLabel">Connected wallet</span>
               <strong className="walletAddr">{account}</strong>
-              <span>🪙 {balance===null?'…':fmtGen(balance)} GEN · GenLayer StudioNet (61999)</span>
+              <span>🪙 {balance===null?'…':fmtGen(balance)} GEN · {chainReady?'GenLayer StudioNet (61999) ✅':'Belum di StudioNet ⚠️'}</span>
               <span>Testnet GEN only — no real monetary value.</span>
             </div>
             <button className="faucetItem" role="menuitem" onClick={copyAddress}>{copied?'✓ Copied':'📋 Copy address'}</button>
@@ -555,7 +590,7 @@ export default function App(){
         <button className="walletOption primaryOption" disabled={!!connecting} onClick={()=>connectWith('walletconnect')}>
           <strong>🔗 WalletConnect</strong><span>{connecting==='walletconnect'?'Membuka pilihan wallet…':'OKX Wallet, MetaMask app & wallet HP lain'}</span>
         </button>
-        <p className="pickerHint">Jaringan otomatis ditambah: <b>GenLayer StudioNet</b> · chain ID 61999 · RPC {RPC} · GEN testnet, tanpa nilai uang asli. Setujui popup tambah jaringan di wallet ya.</p>
+        <p className="pickerHint">Jaringan: <b>GenLayer StudioNet</b> · chain ID 61999 · RPC {RPC} · GEN testnet, tanpa nilai uang asli. Kalau OKX menolak jaringan custom, tambah manual di OKX atau pakai MetaMask app — sesi tidak akan diputus paksa.</p>
         <p className="pickerHint">Selalu nyangkut ke wallet yang salah? <button className="linkBtn" onClick={resetWalletConnection}>Reset koneksi lama</button> lalu pilih lagi.</p>
         <div className="rowWrap tourBtns"><button onClick={()=>settlePicker('')}>Batal</button></div>
       </div>
@@ -582,6 +617,7 @@ export default function App(){
     </section>
 
     {loadError&&<div className="notice err" style={{position:'static'}}>{loadError}</div>}
+    {account&&!chainReady&&<div className="notice err" style={{position:'static'}}>⚠️ Wallet terhubung ({short(account)}), tapi belum di <b>GenLayer StudioNet</b>. Tambah manual di aplikasi wallet: chain ID <b>61999</b>, RPC <b>{RPC}</b>, simbol <b>GEN</b>, lalu tap tombol ini. Sesi kamu tidak diputus. <button className="linkBtn" onClick={async()=>{try{await ensureChain(providerRef.current);showNotice('ok','Sudah di StudioNet 61999 🎉')}catch(e:any){showNotice('err',e?.message||'Belum bisa pindah jaringan')}}}>Coba pindah jaringan</button></div>}
     {busy&&<div className="notice" style={{position:'static'}}>⏳ {busy}</div>}
 
     <div ref={contentRef} style={{scrollMarginTop:76}}>
