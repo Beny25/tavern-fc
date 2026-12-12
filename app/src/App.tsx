@@ -406,7 +406,7 @@ export default function App(){
         </div>
         <button className={`iconBtn${musicOn?' on':''}`} aria-pressed={musicOn} aria-label={musicOn?'Turn tavern music off':'Play tavern music'} title={musicOn?'Stop tavern music':'Tavern music'} onClick={toggleMusic}>{musicOn?'🔇':'🎵'}</button>
         <div className="walletMenu" ref={walletRef}>
-          <button className="walletBtn" aria-haspopup={account?'menu':undefined} aria-expanded={account?walletOpen:undefined} onClick={()=>account?setWalletOpen(o=>!o):connect()}>{account?`${short(account)}${balance!==null?` · ${fmtGen(balance)} GEN`:''} ▾`:'Connect wallet'}</button>
+          <button className="walletBtn" aria-haspopup={account?'menu':undefined} aria-expanded={account?walletOpen:undefined} onClick={()=>account?setWalletOpen(o=>!o):connect()}>{account?`${short(account)} ▾`:'Connect wallet'}</button>
           {account&&walletOpen&&<div className="walletDropdown" role="menu" aria-label="Wallet">
             <div className="walletInfo">
               <span className="walletLabel">Connected wallet</span>
