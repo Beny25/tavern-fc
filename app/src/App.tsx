@@ -13,6 +13,15 @@ const GEN = 10n ** 18n
 type CardT = { card_id:number; owner:string; pack_id:number; rarity:string; position:string; archetype:string; club:string; speed:number; power:number; luck:number; jurus:string; status:string; listing_id:number }
 type ListingT = { listing_id:number; card_id:number; seller:string; price:string; status:string; buyer:string }
 type Pending = { packId:number|null; type:string; secret:string; commitment:string; account:string; at:number }
+// Dedupe pending secrets by commitment (sha256 of secret): the same secret
+// must never appear twice. Merge keeps a known packId over an unknown one.
+const dedupePending=(list:Pending[]):Pending[]=>{
+  const by=new Map<string,Pending>()
+  for(const e of list||[]){if(!e?.secret||!e?.commitment)continue;const k=String(e.commitment).toLowerCase();const old=by.get(k)
+    if(!old)by.set(k,{...e,commitment:k})
+    else by.set(k,{...old,...e,packId:old.packId??e.packId,secret:old.secret,commitment:k,at:Math.min(old.at||e.at,e.at||old.at)})}
+  return [...by.values()]
+}
 const readClient:any = createClient({ chain: studionet as any })
 const short=(a?:string)=>a?`${a.slice(0,6)}…${a.slice(-4)}`:'—'
 const fmtGen=(wei:string|bigint)=>{const v=BigInt(wei||'0');const w=v/GEN;const f=(v%GEN).toString().padStart(18,'0').replace(/0+$/,'');return f?`${w}.${f.slice(0,6)}`:`${w}`}
@@ -137,7 +146,7 @@ export default function App(){
   const [listingCards,setListingCards]=useState<Record<number,CardT>>({})
   const [coins,setCoins]=useState(0)
   const [counts,setCounts]=useState<any>(null)
-  const [pending,setPending]=useState<Pending[]>(()=>{try{return JSON.parse(localStorage.getItem('tavern-fc:pending')||'[]')}catch{return[]}})
+  const [pending,setPending]=useState<Pending[]>(()=>{try{return dedupePending(JSON.parse(localStorage.getItem('tavern-fc:pending')||'[]'))}catch{return[]}})
   const [onchainPending,setOnchainPending]=useState<any[]>([])
   const [manualSecret,setManualSecret]=useState<Record<number,string>>({})
   const [revealed,setRevealed]=useState<CardT[]>([])
@@ -170,7 +179,8 @@ export default function App(){
   const goTab=(k:typeof tab)=>{setTab(k);requestAnimationFrame(()=>contentRef.current?.scrollIntoView({behavior:'smooth',block:'start'}))}
   const closeTour=()=>{setTourOpen(false);try{dontShow?localStorage.setItem('tavern-fc:tour-hide','1'):localStorage.removeItem('tavern-fc:tour-hide')}catch{}}
   const showNotice=(kind:'ok'|'err',text:string,hash?:string)=>{setNotice({kind,text,hash});window.clearTimeout(noticeTimer.current);noticeTimer.current=window.setTimeout(()=>setNotice(null),15000)}
-  const savePending=(p:Pending[])=>{setPending(p);try{localStorage.setItem('tavern-fc:pending',JSON.stringify(p))}catch{}}
+  const pendingRef=useRef<Pending[]>(pending)
+  const savePending=(p:Pending[])=>{const d=dedupePending(p);pendingRef.current=d;setPending(d);try{localStorage.setItem('tavern-fc:pending',JSON.stringify(d))}catch{}}
   // Faucet dropdown (top-bar 💧): close on outside tap/click or Escape.
   useEffect(()=>{
     if(!faucetOpen&&!walletOpen)return
@@ -212,6 +222,35 @@ export default function App(){
         const totalPacks=Number(c.packs||0); const minePacks:any[]=[]
         for(let id=Math.max(0,totalPacks-50);id<totalPacks;id++){try{const p:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(id)]});if(String(p.owner).toLowerCase()===addr.toLowerCase()&&p.status==='COMMITTED')minePacks.push(p)}catch{}}
         setOnchainPending(minePacks)
+        // Reconcile local secrets against on-chain commitments: a guessed
+        // packId can be claimed by two secrets when an earlier commit never
+        // landed (picker bounce) and a retry took the same id. Only the
+        // secret whose commitment matches on-chain can reveal that pack;
+        // the other keeps its secret but loses the false packId (shown as
+        // unknown, reveal disabled) instead of duplicating Pack #N.
+        {
+          const byCommit=new Map(minePacks.map((x:any)=>[String(x.commitment).toLowerCase(),Number(x.pack_id)]))
+          const claimed=new Map(minePacks.map((x:any)=>[Number(x.pack_id),String(x.commitment).toLowerCase()]))
+          // Also verify claimed ids that are not committed-mine (revealed /
+          // someone else's): mismatch or already-revealed match cleans up.
+          const revealedMine=new Set<string>()
+          for(const e of pendingRef.current){
+            if(e.account.toLowerCase()!==addr.toLowerCase()||e.packId===null||e.packId>=totalPacks||claimed.has(e.packId))continue
+            try{const pk:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(e.packId)]})
+              claimed.set(e.packId,String(pk.commitment).toLowerCase())
+              if(String(pk.commitment).toLowerCase()===e.commitment.toLowerCase()&&pk.status!=='COMMITTED')revealedMine.add(e.commitment.toLowerCase())
+            }catch{claimed.set(e.packId,'')}
+          }
+          let changed=false
+          const next=pendingRef.current.filter(e=>!revealedMine.has(e.commitment.toLowerCase())).map(e=>{
+            if(e.account.toLowerCase()!==addr.toLowerCase())return e
+            const real=byCommit.get(e.commitment.toLowerCase())
+            if(real!==undefined&&e.packId!==real){changed=true;return{...e,packId:real}}
+            if(real===undefined&&e.packId!==null&&((claimed.has(e.packId)&&claimed.get(e.packId)!==e.commitment.toLowerCase())||e.packId>=totalPacks)){changed=true;return{...e,packId:null}}
+            return e
+          })
+          if(changed||revealedMine.size)savePending(next)
+        }
       }
       setLoadError('')
     }catch(e:any){setLoadError('StudioNet RPC is slow right now — showing last known data. Refresh in a bit.')}
@@ -426,7 +465,10 @@ export default function App(){
     setBusy(`${label}…`)
     try{
       showNotice('ok',`${label}: switching wallet to StudioNet (61999)…`); await ensureChain(eth)
-      const client:any=createClient({chain:studionet as any,account:acct as any,provider:eth})
+      // account MUST be an object {address}: a bare string made the SDK
+      // simulate fee estimates from the zero address, so owner-only writes
+      // (reveal_pack) failed estimation with 'Missing or invalid parameters'.
+      const client:any=createClient({chain:studionet as any,account:{address:acct,type:'json-rpc'} as any,provider:eth})
       showNotice('ok',`${label}: estimating fees (AI writes can take a minute)…`)
       // Nondet writes (reveal_pack, rate_formation) MUST use the simulated
       // estimate: the generic preset underfunds them (~4x for a Club reveal)
@@ -434,7 +476,7 @@ export default function App(){
       const nondet=functionName==='reveal_pack'||functionName==='rate_formation'
       let est:any=null; let estErr:any=null
       for(let attempt=0;attempt<3&&!est;attempt++){
-        try{est=await Promise.race([client.estimateTransactionFeesForWrite({address:CONTRACT,functionName,args,value}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('fee-estimate-timeout')),90000))])}
+        try{est=await Promise.race([client.estimateTransactionFeesForWrite({account:{address:acct,type:'json-rpc'},address:CONTRACT,functionName,args,value}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('fee-estimate-timeout')),90000))])}
         catch(e:any){estErr=e;if(attempt<2)showNotice('ok',`${label}: fee estimate retry ${attempt+2}/3…`)}
       }
       if(!est){if(nondet)throw new Error(`Fee estimate failed (${estErr?.shortMessage||estErr?.message||'timeout'}) — nothing was sent, your pack/secret are safe. Tap Reveal again.`);est=await client.estimateTransactionFees()}
@@ -469,19 +511,25 @@ export default function App(){
     const secret=randSecret(); const commitment=await sha256(secret)
     let guess:number|null=null
     try{const c:any=await readClient.readContract({address:CONTRACT,functionName:'get_counts',args:[]});guess=Number(c.packs||0)}catch{}
-    const entry:Pending={packId:guess,type:type==='COIN'?'PLAYER (coins)':type,secret,commitment,account:acct,at:Date.now()}
-    savePending([entry,...pending])
+    const entry:Pending={packId:null,type:type==='COIN'?'PLAYER (coins)':type,secret,commitment,account:acct,at:Date.now()} // packId only after commitment proven on-chain; a guessed id created phantom Pack #8 rows when commit never landed
+    savePending([entry,...pendingRef.current])
     const hash=type==='COIN'
       ? await write('Redeem coin pack','redeem_coin_pack',[commitment])
       : await write(`Commit ${type} pack`,'commit_pack',[type,commitment],type==='CLUB'?10n*GEN:2n*GEN)
     if(!hash){showNotice('err','Commit not confirmed — secret kept in pending packs below in case it landed on-chain. Refresh to check.');load(acct);return}
-    const realId=await findPackId(commitment,guess).catch(()=>guess)
-    savePending([{...entry,packId:realId},...pending])
-    showNotice('ok',`Pack #${realId} committed 🔒 Secret saved in this browser — reveal from this same device. Unrevealed packs forfeit after 7 days, no refund (anti re-roll).`)
+    const realId=await findPackId(commitment,null).catch(()=>null)
+    savePending(pendingRef.current.map(x=>x.commitment===entry.commitment?{...x,packId:realId}:x))
+    showNotice('ok',`Pack ${realId===null?'':('#'+realId+' ')}committed 🔒 Secret saved in this browser — reveal from this same device. Unrevealed packs forfeit after 7 days, no refund (anti re-roll).`)
     load(acct)
   }
   const revealPack=async(p:Pending)=>{
-    if(p.packId===null){showNotice('err','Pack id unknown — refresh and check pending packs.');return}
+    if(p.packId===null){showNotice('err','Secret ini belum ketemu pack-nya on-chain (commit mungkin tidak landing). Secret tetap disimpan — refresh untuk cek lagi.');return}
+    try{
+      const pack:any=await readClient.readContract({address:CONTRACT,functionName:'get_pack',args:[BigInt(p.packId)]})
+      if(String(pack.commitment).toLowerCase()!==p.commitment.toLowerCase()){showNotice('err',`Secret ini bukan untuk Pack #${p.packId} (commitment beda) — pakai baris Pack #${p.packId} yang lain, atau refresh biar daftarnya dibersihkan.`);load();return}
+      if(pack.status!=='COMMITTED'){showNotice('err',`Pack #${p.packId} statusnya ${pack.status} on-chain, bukan awaiting reveal.`);load();return}
+    }catch{showNotice('err',`Pack #${p.packId} tidak ditemukan on-chain — commit-nya mungkin tidak landing. Refresh, daftar pending akan dibersihkan; secret tetap tersimpan.`);load();return}
+
     const hash=await write(`Reveal pack #${p.packId}`,'reveal_pack',[BigInt(p.packId),p.secret])
     if(!hash)return // pending entry + secret kept for retry
     try{
@@ -490,7 +538,7 @@ export default function App(){
       const ids=String(pack.card_ids||'').split(',').filter(Boolean).map(Number)
       const got:CardT[]=[]
       for(const id of ids)got.push(normCard(await readClient.readContract({address:CONTRACT,functionName:'get_card',args:[BigInt(id)]})))
-      setRevealed(got); if(lastRevealFinalized.current)setRevealShow(true); savePending(pending.filter(x=>x.commitment!==p.commitment))
+      setRevealed(got); if(lastRevealFinalized.current)setRevealShow(true); savePending(pendingRef.current.filter(x=>x.commitment!==p.commitment))
       showNotice('ok',`🎉 Pack opened: ${got.map(c=>`${c.rarity} ${c.archetype}`).join(', ')}. Seed proof is on-chain in pack #${p.packId}.`)
     }catch{showNotice('ok','Pack revealed — check your Album.')}
     load()
@@ -499,7 +547,7 @@ export default function App(){
     const secret=(manualSecret[Number(pack.pack_id)]||'').trim()
     if(!secret){showNotice('err','Paste the pack secret first (from Copy secret in the browser that committed it).');return}
     const entry:Pending={packId:Number(pack.pack_id),type:pack.pack_type,secret,commitment:String(pack.commitment),account:account,at:Date.now()}
-    savePending([entry,...pending.filter(x=>x.commitment!==entry.commitment)])
+    savePending([entry,...pendingRef.current.filter(x=>x.commitment!==entry.commitment)])
     await revealPack(entry)
   }
   const convertDup=async(c:CardT)=>{if(await write(`Convert duplicate #${c.card_id}`,'convert_duplicate',[BigInt(c.card_id)]))load()}
@@ -663,10 +711,10 @@ export default function App(){
         </div>}
         {(pending.length>0||onchainPending.length>0)&&<div className="panel" style={{marginTop:12}}><h3>📦 Committed packs awaiting reveal</h3>
           {pending.map(p=><div key={p.commitment} className="rowBetween">
-            <span>Pack #{p.packId??'?'} · {p.type} · {short(p.account)}</span>
+            <span>{p.packId===null?'Secret tersimpan · pack belum ketemu on-chain':`Pack #${p.packId}`} · {p.type} · {short(p.account)}</span>
             <span className="rowWrap">
               <button onClick={async()=>{try{await navigator.clipboard.writeText(p.secret);showNotice('ok','Secret copied — keep it safe, it reveals this pack.')}catch{showNotice('err','Copy failed')}}}>Copy secret</button>
-              <button className="primary" disabled={!!busy} onClick={()=>revealPack(p)}>🎉 Reveal</button>
+              <button className="primary" disabled={!!busy||p.packId===null} onClick={()=>revealPack(p)}>🎉 Reveal</button>
             </span></div>)}
           {onchainPending.filter((p:any)=>!pending.some(x=>x.packId===Number(p.pack_id))).map((p:any)=><div key={p.pack_id} className="rowBetween">
             <span>Pack #{Number(p.pack_id)} · {p.pack_type} · on-chain, secret not in this browser</span>
