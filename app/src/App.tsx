@@ -164,7 +164,7 @@ export default function App(){
   const [tourStep,setTourStep]=useState(0)
   const [dontShow,setDontShow]=useState(false)
   const contentRef=useRef<HTMLDivElement>(null)
-  const providerRef=useRef<any>(null); const wcRef=useRef<any>(null)
+  const providerRef=useRef<any>(null); const wcRef=useRef<any>(null); const accountRef=useRef(''); const sessionKindRef=useRef('')
   const musicRef=useRef<any>(null); const noticeTimer=useRef<number|undefined>(undefined)
   const goTab=(k:typeof tab)=>{setTab(k);requestAnimationFrame(()=>contentRef.current?.scrollIntoView({behavior:'smooth',block:'start'}))}
   const closeTour=()=>{setTourOpen(false);try{dontShow?localStorage.setItem('tavern-fc:tour-hide','1'):localStorage.removeItem('tavern-fc:tour-hide')}catch{}}
@@ -222,6 +222,15 @@ export default function App(){
   // previously-authorized MetaMask hijacked every Connect tap and OKX via
   // WalletConnect was unreachable. Now Connect ALWAYS opens this picker.
   const NO_AUTO='tavern-fc:no-autoconnect'
+  const SESSION_KEY='tavern-fc:session'
+  // A session is persisted ONLY after a fully successful connect
+  // (account + wallet verified on StudioNet 61999). The header address
+  // must always be backed by a live providerRef, otherwise commit/write
+  // would bounce back to the wallet picker (regression 12 Dec).
+  const saveSession=(kind:string,acct:string)=>{sessionKindRef.current=kind;try{localStorage.setItem(SESSION_KEY,JSON.stringify({kind,account:acct,chainId:61999}))}catch{}}
+  const clearSession=()=>{sessionKindRef.current='';try{localStorage.removeItem(SESSION_KEY)}catch{}}
+  const readSession=():{kind:string;account:string}|null=>{try{const j=JSON.parse(localStorage.getItem(SESSION_KEY)||'null');return j?.account&&j?.kind?j:null}catch{return null}}
+  const setConnected=(acct:string,provider:any,kind:string)=>{providerRef.current=provider;accountRef.current=acct;sessionKindRef.current=kind;setAccount(acct)}
   const clearStaleWalletStorage=()=>{
     try{Object.keys(localStorage).forEach(k=>{if(/^(wc@2:|walletconnect|WALLETCONNECT|@w3m|wagmi|reown)/i.test(k))localStorage.removeItem(k)})}catch{}
   }
@@ -239,17 +248,40 @@ export default function App(){
     if(wcRef.current)return wcRef.current
     const {EthereumProvider}=await import('@walletconnect/ethereum-provider')
     const wc:any=await EthereumProvider.init({projectId:WC_PROJECT_ID,chains:[61999],optionalChains:[61999],rpcMap:{61999:RPC},showQrModal:true,qrModalOptions:{themeMode:'dark'},optionalMethods:['wallet_addEthereumChain','wallet_switchEthereumChain','eth_sendTransaction','personal_sign'],metadata:{name:'Tavern FC',description:'Gacha cards at the tavern — GenLayer StudioNet testnet. Test GEN only, no real monetary value.',url:'https://app-delta-gray-10.vercel.app',icons:['https://app-delta-gray-10.vercel.app/og-image.jpg']}})
-    wc.on?.('accountsChanged',(a:string[])=>setAccount(a?.[0]||''))
-    wc.on?.('disconnect',()=>{if(providerRef.current===wc){providerRef.current=null;setAccount('')}})
+    wc.on?.('accountsChanged',(a:string[])=>{if(providerRef.current===wc&&a?.[0]){accountRef.current=a[0];setAccount(a[0])}})
+    wc.on?.('disconnect',()=>{if(providerRef.current===wc){providerRef.current=null;accountRef.current='';clearSession();setAccount('')}})
     wcRef.current=wc; return wc
   }
+  const restoreSession=async():Promise<string>=>{
+    const sess=readSession()
+    if(sess?.kind==='walletconnect'){
+      try{const wc=await initWC();const a:string[]=wc.accounts||[]
+        if(wc.session&&a.some(x=>x.toLowerCase()===sess.account.toLowerCase())){setConnected(sess.account,wc,'walletconnect');return sess.account}
+      }catch{}
+      clearSession();return ''
+    }
+    // Injected: explicit saved session, or legacy migration ONLY when the
+    // wallet is already authorized AND already on StudioNet 61999.
+    // Never show a phantom address from eth_accounts alone.
+    for(const o of injectedProviders()){
+      try{
+        const a:string[]=await o.provider.request({method:'eth_accounts'})
+        if(!a?.[0])continue
+        if(sess&&a[0].toLowerCase()!==sess.account.toLowerCase())continue
+        const chain=await o.provider.request({method:'eth_chainId'}).catch(()=>null)
+        if(!sess&&chain!==CHAIN_HEX)continue
+        setConnected(a[0],o.provider,'injected')
+        if(!sess)saveSession('injected',a[0])
+        o.provider.on?.('accountsChanged',(acc:string[])=>{if(providerRef.current===o.provider&&acc?.[0]){accountRef.current=acc[0];setAccount(acc[0]);saveSession('injected',acc[0])}})
+        return a[0]
+      }catch{}
+    }
+    if(sess?.kind==='injected')clearSession()
+    return ''
+  }
   useEffect(()=>{
-    try{if(localStorage.getItem(NO_AUTO))return}catch{}
-    const eth=(window as any).ethereum
-    if(eth){providerRef.current=eth;eth.request?.({method:'eth_accounts'}).then((a:string[])=>a?.[0]&&setAccount(a[0])).catch(()=>{});const on=(a:string[])=>setAccount(a?.[0]||'');eth.on?.('accountsChanged',on);return()=>eth.removeListener?.('accountsChanged',on)}
-    let cancelled=false
-    initWC().then((wc:any)=>{if(cancelled||!wc.session)return;const a=wc.accounts||[];if(a[0]){providerRef.current=wc;setAccount(a[0])}}).catch(()=>{})
-    return()=>{cancelled=true}
+    try{if(localStorage.getItem(NO_AUTO)&&!readSession())return}catch{}
+    restoreSession().catch(()=>{})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
   const refreshBalance=useCallback(async(addr=account)=>{if(!addr){setBalance(null);return}try{const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_getBalance',params:[addr,'latest']})});const j=await r.json();if(j.result)setBalance(BigInt(j.result))}catch{}},[account])
@@ -274,10 +306,13 @@ export default function App(){
   }
   // Connect ALWAYS shows the picker first (never silently grabs MetaMask).
   // Internal callers (faucet/write) await the picker's result.
-  const connect=():Promise<string>=>{
-    if(account&&providerRef.current)return Promise.resolve(account)
+  const connect=async():Promise<string>=>{
+    if(accountRef.current&&providerRef.current)return accountRef.current
+    const restored=await restoreSession().catch(()=> '')
+    if(restored&&providerRef.current)return restored
+    if(accountRef.current&&!providerRef.current){accountRef.current='';setAccount('')}
     setPickerOpen(true)
-    return new Promise(res=>{pickerResolve.current=res})
+    return new Promise<string>(res=>{pickerResolve.current=res})
   }
   const settlePicker=(addr:string)=>{setPickerOpen(false);setConnecting('');pickerResolve.current?.(addr);pickerResolve.current=null}
   const connectWith=async(kind:'injected'|'walletconnect',injected?:any):Promise<string>=>{
@@ -303,10 +338,9 @@ export default function App(){
         }
       }
       if(!accounts?.[0])throw new Error('Wallet tidak mengembalikan alamat. Coba lagi ya.')
-      providerRef.current=eth
       showNotice('ok','Menyambungkan ke StudioNet (61999) — setujui tambah/pindah jaringan di wallet…')
       await ensureChain(eth)
-      setAccount(accounts[0]); showNotice('ok',`Terhubung ${short(accounts[0])} di StudioNet. 🎉`); settlePicker(accounts[0]); return accounts[0]
+      setConnected(accounts[0],eth,kind); saveSession(kind,accounts[0]); try{localStorage.removeItem(NO_AUTO)}catch{} showNotice('ok',`Terhubung ${short(accounts[0])} di StudioNet. 🎉`); settlePicker(accounts[0]); return accounts[0]
     }catch(e:any){
       // Failed connect: show the wallet choices again, and persist NOTHING.
       // WalletConnect writes pairing keys to localStorage during init/enable
@@ -317,14 +351,14 @@ export default function App(){
       // nothing, show picker again. Injected permission is revoked too.
       if(kind==='walletconnect'){try{await wcRef.current?.disconnect?.()}catch{} wcRef.current=null; clearStaleWalletStorage()}
       else{try{await injected?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}}
-      if(providerRef.current&&providerRef.current!==wcRef.current)providerRef.current=null
+      if(!accountRef.current)providerRef.current=null
       const msg=e?.code===4001?'Koneksi ditolak di wallet. Pilih wallet lagi di bawah ya.':(e?.message||'Koneksi wallet gagal')
       showNotice('err',msg); setConnecting(''); setPickerOpen(true); return ''
     }
   }
   const resetWalletConnection=async()=>{
     try{await wcRef.current?.disconnect?.()}catch{}
-    wcRef.current=null; providerRef.current=null; clearStaleWalletStorage()
+    wcRef.current=null; providerRef.current=null; accountRef.current=''; clearSession(); clearStaleWalletStorage()
     try{localStorage.setItem(NO_AUTO,'1')}catch{}
     setAccount(''); setBalance(null)
     showNotice('ok','Koneksi lama dibersihkan. Sekarang pilih wallet yang benar 👇')
@@ -336,7 +370,7 @@ export default function App(){
     // wallet supports it, and always block silent auto-reconnect.
     try{await prov?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}
     if(wcRef.current&&wcRef.current!==prov){try{await wcRef.current.disconnect()}catch{}}
-    wcRef.current=null; providerRef.current=null; clearStaleWalletStorage()
+    wcRef.current=null; providerRef.current=null; accountRef.current=''; clearSession(); clearStaleWalletStorage()
     try{localStorage.setItem(NO_AUTO,'1')}catch{}
     setAccount(''); setBalance(null); setWalletOpen(false)
     if(openPicker){connect()}else showNotice('ok','Wallet terputus. Tap Connect wallet untuk pilih wallet lain.')
@@ -346,13 +380,13 @@ export default function App(){
     catch{showNotice('err','Copy failed — long-press the address to copy it.')}
   }
   const claimFaucet=async()=>{
-    let addr=account; if(!addr){addr=await connect();if(!addr)return}
+    const addr=await connect(); if(!addr)return
     setClaiming(true)
     try{const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'sim_fundAccount',params:[addr,10000000000000000000]})});const j=await r.json();if(j.error)throw new Error(j.error.message||'Faucet claim failed');showNotice('ok','💧 10 test GEN claimed. Testnet GEN only — no real monetary value.');setTimeout(()=>refreshBalance(addr),2500);setTimeout(()=>refreshBalance(addr),6000)}
     catch(e:any){showNotice('err',e?.message||'Faucet claim failed')}finally{setClaiming(false)}
   }
   const write=async(label:string,functionName:string,args:any[],value=0n)=>{
-    let acct=account; if(!acct||!providerRef.current){acct=await connect();if(!acct)return null}
+    const acct=await connect(); if(!acct)return null
     const eth=providerRef.current; if(!eth){showNotice('err','Wallet not connected — tap Connect wallet first.');return null}
     setBusy(`${label}…`)
     try{
@@ -396,7 +430,7 @@ export default function App(){
     return guess
   }
   const commitPack=async(type:'PLAYER'|'CLUB'|'COIN')=>{
-    let acct=account; if(!acct){acct=await connect();if(!acct)return}
+    const acct=await connect(); if(!acct)return
     const secret=randSecret(); const commitment=await sha256(secret)
     let guess:number|null=null
     try{const c:any=await readClient.readContract({address:CONTRACT,functionName:'get_counts',args:[]});guess=Number(c.packs||0)}catch{}
