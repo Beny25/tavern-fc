@@ -154,6 +154,9 @@ export default function App(){
   const [musicOn,setMusicOn]=useState(false)
   const [faucetOpen,setFaucetOpen]=useState(false)
   const [walletOpen,setWalletOpen]=useState(false)
+  const [pickerOpen,setPickerOpen]=useState(false)
+  const [connecting,setConnecting]=useState('')
+  const pickerResolve=useRef<((a:string)=>void)|null>(null)
   const [copied,setCopied]=useState(false)
   const faucetRef=useRef<HTMLDivElement>(null)
   const walletRef=useRef<HTMLDivElement>(null)
@@ -214,6 +217,24 @@ export default function App(){
   },[account])
   useEffect(()=>{load()},[load])
 
+  // --- Wallet picker helpers (mobile fix) ---
+  // Old flow always grabbed window.ethereum first, so on mobile Chrome a
+  // previously-authorized MetaMask hijacked every Connect tap and OKX via
+  // WalletConnect was unreachable. Now Connect ALWAYS opens this picker.
+  const NO_AUTO='tavern-fc:no-autoconnect'
+  const clearStaleWalletStorage=()=>{
+    try{Object.keys(localStorage).forEach(k=>{if(/^(wc@2:|walletconnect|WALLETCONNECT|@w3m|wagmi|reown)/i.test(k))localStorage.removeItem(k)})}catch{}
+  }
+  const injectedProviders=():{name:string;hint:string;provider:any}[]=>{
+    const w=window as any; const out:{name:string;hint:string;provider:any}[]=[]; const seen=new Set<any>()
+    const add=(name:string,hint:string,provider:any)=>{if(provider&&!seen.has(provider)){seen.add(provider);out.push({name,hint,provider})}}
+    const label=(p:any)=>p?.isOkxWallet||p?.isOKExWallet?'OKX Wallet':p?.isMetaMask?'MetaMask':p?.isCoinbaseWallet?'Coinbase Wallet':p?.isTrust?'Trust Wallet':'Browser wallet'
+    add('OKX Wallet','Wallet bawaan browser / ekstensi OKX',w.okxwallet)
+    const eth=w.ethereum
+    if(Array.isArray(eth?.providers))eth.providers.forEach((p:any)=>add(label(p),'Wallet bawaan browser ini',p))
+    else if(eth)add(label(eth),'Wallet bawaan browser ini',eth)
+    return out
+  }
   const initWC=async():Promise<any>=>{
     if(wcRef.current)return wcRef.current
     const {EthereumProvider}=await import('@walletconnect/ethereum-provider')
@@ -223,6 +244,7 @@ export default function App(){
     wcRef.current=wc; return wc
   }
   useEffect(()=>{
+    try{if(localStorage.getItem(NO_AUTO))return}catch{}
     const eth=(window as any).ethereum
     if(eth){providerRef.current=eth;eth.request?.({method:'eth_accounts'}).then((a:string[])=>a?.[0]&&setAccount(a[0])).catch(()=>{});const on=(a:string[])=>setAccount(a?.[0]||'');eth.on?.('accountsChanged',on);return()=>eth.removeListener?.('accountsChanged',on)}
     let cancelled=false
@@ -235,22 +257,89 @@ export default function App(){
   useEffect(()=>{if(account)load(account)},[account]) // eslint-disable-line
 
   const ensureChain=async(eth:any)=>{
+    const current=await eth.request({method:'eth_chainId'}).catch(()=>null)
+    if(current===CHAIN_HEX)return
     try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]})}
-    catch(e:any){try{await eth.request({method:'wallet_addEthereumChain',params:[{chainId:CHAIN_HEX,chainName:'GenLayer StudioNet',nativeCurrency:{name:'GEN',symbol:'GEN',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[EXPLORER]}]});await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]}).catch(()=>{})}catch{throw e}}
+    catch(switchErr:any){
+      // 4902 = chain unknown to wallet -> add StudioNet, then switch again.
+      try{
+        await eth.request({method:'wallet_addEthereumChain',params:[{chainId:CHAIN_HEX,chainName:'GenLayer StudioNet',nativeCurrency:{name:'GEN',symbol:'GEN',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[EXPLORER]}]})
+        await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN_HEX}]})
+      }catch(addErr:any){
+        throw new Error(`Wallet belum mau pindah ke StudioNet. Tambah manual di wallet: chain ID 61999, RPC ${RPC}, simbol GEN — lalu coba lagi. (${addErr?.message||switchErr?.message||'chain switch failed'})`)
+      }
+    }
+    const after=await eth.request({method:'eth_chainId'}).catch(()=>null)
+    if(after&&after!==CHAIN_HEX)throw new Error(`Wallet masih di chain ${parseInt(after,16)}, bukan StudioNet 61999. Pindah manual di wallet lalu coba lagi.`)
   }
-  const connect=async():Promise<string>=>{
+  // Connect ALWAYS shows the picker first (never silently grabs MetaMask).
+  // Internal callers (faucet/write) await the picker's result.
+  const connect=():Promise<string>=>{
+    if(account&&providerRef.current)return Promise.resolve(account)
+    setPickerOpen(true)
+    return new Promise(res=>{pickerResolve.current=res})
+  }
+  const settlePicker=(addr:string)=>{setPickerOpen(false);setConnecting('');pickerResolve.current?.(addr);pickerResolve.current=null}
+  const connectWith=async(kind:'injected'|'walletconnect',injected?:any):Promise<string>=>{
+    setConnecting(kind)
     try{
-      let eth=(window as any).ethereum; let accounts:string[]
-      if(eth){accounts=await eth.request({method:'eth_requestAccounts'})}
-      else{showNotice('ok','Opening WalletConnect — pick your wallet app…');eth=await initWC();accounts=await eth.enable()}
-      if(!accounts?.[0])throw new Error('No account returned by wallet')
-      providerRef.current=eth; await ensureChain(eth); setAccount(accounts[0]); showNotice('ok',`Connected ${short(accounts[0])} on StudioNet.`); return accounts[0]
-    }catch(e:any){showNotice('err',e?.message||'Wallet connection failed');return ''}
+      try{localStorage.removeItem(NO_AUTO)}catch{}
+      let eth:any; let accounts:string[]
+      if(kind==='injected'){
+        eth=injected||(window as any).ethereum
+        if(!eth)throw new Error('Wallet browser tidak terdeteksi. Pakai WalletConnect di bawah ya.')
+        accounts=await eth.request({method:'eth_requestAccounts'})
+      }else{
+        showNotice('ok','Membuka WalletConnect — pilih OKX Wallet / MetaMask app…')
+        // Fresh session every explicit WalletConnect pick: a stale saved
+        // session must never silently reconnect the wrong wallet.
+        if(wcRef.current?.session){try{await wcRef.current.disconnect()}catch{} wcRef.current=null; clearStaleWalletStorage()}
+        eth=await initWC()
+        try{accounts=await eth.enable()}
+        catch(firstErr:any){
+          // One retry from a clean slate (stale pairing in localStorage).
+          try{await eth.disconnect?.()}catch{} wcRef.current=null; clearStaleWalletStorage()
+          eth=await initWC(); accounts=await eth.enable()
+        }
+      }
+      if(!accounts?.[0])throw new Error('Wallet tidak mengembalikan alamat. Coba lagi ya.')
+      providerRef.current=eth
+      showNotice('ok','Menyambungkan ke StudioNet (61999) — setujui tambah/pindah jaringan di wallet…')
+      await ensureChain(eth)
+      setAccount(accounts[0]); showNotice('ok',`Terhubung ${short(accounts[0])} di StudioNet. 🎉`); settlePicker(accounts[0]); return accounts[0]
+    }catch(e:any){
+      // Failed connect: show the wallet choices again, and persist NOTHING.
+      // WalletConnect writes pairing keys to localStorage during init/enable
+      // even when the user rejects — wipe them so only a SUCCESSFUL connect
+      // leaves a saved session behind.
+      // Success = account AND wallet on StudioNet 61999 after auto
+      // add/switch (ensureChain above). Wrong chain = failure: persist
+      // nothing, show picker again. Injected permission is revoked too.
+      if(kind==='walletconnect'){try{await wcRef.current?.disconnect?.()}catch{} wcRef.current=null; clearStaleWalletStorage()}
+      else{try{await injected?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}}
+      if(providerRef.current&&providerRef.current!==wcRef.current)providerRef.current=null
+      const msg=e?.code===4001?'Koneksi ditolak di wallet. Pilih wallet lagi di bawah ya.':(e?.message||'Koneksi wallet gagal')
+      showNotice('err',msg); setConnecting(''); setPickerOpen(true); return ''
+    }
   }
-  const disconnect=async()=>{
-    try{await providerRef.current?.disconnect?.()}catch{}
-    if(providerRef.current===wcRef.current)wcRef.current=null
-    providerRef.current=null; setAccount(''); setBalance(null); setWalletOpen(false); showNotice('ok','Wallet disconnected.')
+  const resetWalletConnection=async()=>{
+    try{await wcRef.current?.disconnect?.()}catch{}
+    wcRef.current=null; providerRef.current=null; clearStaleWalletStorage()
+    try{localStorage.setItem(NO_AUTO,'1')}catch{}
+    setAccount(''); setBalance(null)
+    showNotice('ok','Koneksi lama dibersihkan. Sekarang pilih wallet yang benar 👇')
+  }
+  const disconnect=async(openPicker=false)=>{
+    const prov=providerRef.current
+    try{await prov?.disconnect?.()}catch{}
+    // Injected wallets have no real disconnect: revoke permission if the
+    // wallet supports it, and always block silent auto-reconnect.
+    try{await prov?.request?.({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]})}catch{}
+    if(wcRef.current&&wcRef.current!==prov){try{await wcRef.current.disconnect()}catch{}}
+    wcRef.current=null; providerRef.current=null; clearStaleWalletStorage()
+    try{localStorage.setItem(NO_AUTO,'1')}catch{}
+    setAccount(''); setBalance(null); setWalletOpen(false)
+    if(openPicker){connect()}else showNotice('ok','Wallet terputus. Tap Connect wallet untuk pilih wallet lain.')
   }
   const copyAddress=async()=>{
     try{await navigator.clipboard.writeText(account);setCopied(true);setTimeout(()=>setCopied(false),1600)}
@@ -415,11 +504,28 @@ export default function App(){
               <span>Testnet GEN only — no real monetary value.</span>
             </div>
             <button className="faucetItem" role="menuitem" onClick={copyAddress}>{copied?'✓ Copied':'📋 Copy address'}</button>
-            <button className="faucetItem disconnectBtn" role="menuitem" onClick={disconnect}>Disconnect</button>
+            <button className="faucetItem" role="menuitem" onClick={()=>disconnect(true)}>🔀 Ganti wallet</button>
+            <button className="faucetItem disconnectBtn" role="menuitem" onClick={()=>disconnect()}>Disconnect</button>
           </div>}
         </div>
       </div>
     </header>
+
+    {pickerOpen&&<div className="tourOverlay" role="dialog" aria-label="Pilih wallet" onClick={()=>settlePicker('')}>
+      <div className="tourCard walletPicker" onClick={e=>e.stopPropagation()}>
+        <h2>👛 Pilih wallet kamu</h2>
+        <p>Di Chrome HP pilih <b>WalletConnect</b>, lalu tap <b>OKX Wallet</b> atau MetaMask app. Wallet browser cuma muncul kalau memang terpasang di browser ini.</p>
+        {injectedProviders().map(o=><button key={o.name} className="walletOption" disabled={!!connecting} onClick={()=>connectWith('injected',o.provider)}>
+          <strong>{o.name==='MetaMask'?'🦊':o.name==='OKX Wallet'?'⭕':'👛'} {o.name}</strong><span>{connecting==='injected'?'Menyambungkan…':o.hint}</span>
+        </button>)}
+        <button className="walletOption primaryOption" disabled={!!connecting} onClick={()=>connectWith('walletconnect')}>
+          <strong>🔗 WalletConnect</strong><span>{connecting==='walletconnect'?'Membuka pilihan wallet…':'OKX Wallet, MetaMask app & wallet HP lain'}</span>
+        </button>
+        <p className="pickerHint">Jaringan otomatis ditambah: <b>GenLayer StudioNet</b> · chain ID 61999 · RPC {RPC} · GEN testnet, tanpa nilai uang asli. Setujui popup tambah jaringan di wallet ya.</p>
+        <p className="pickerHint">Selalu nyangkut ke wallet yang salah? <button className="linkBtn" onClick={resetWalletConnection}>Reset koneksi lama</button> lalu pilih lagi.</p>
+        <div className="rowWrap tourBtns"><button onClick={()=>settlePicker('')}>Batal</button></div>
+      </div>
+    </div>}
 
     <section className="heroBanner" aria-label="Tavern FC">
       <img className="heroBannerImg" src="/hero-banner.jpg" alt=""/>
